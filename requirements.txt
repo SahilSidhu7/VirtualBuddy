@@ -31,3 +31,6 @@ python-pptx>=0.6
 
 # Volume control (vb/library/system.py): Windows Core Audio over COM
 pycaw>=20240316
+
+# Driving the browser over the DevTools Protocol (vb/library/web.py)
+websocket-client>=1.6

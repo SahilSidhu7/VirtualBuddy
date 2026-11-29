@@ -34,7 +34,10 @@ a = Analysis(
         "vb.servers.todo", "vb.servers.websearch", "vb.servers.library",
         # The block library, importable as `vblib` from the agent's scripts.
         "vblib", "vb.library", "vb.library.files", "vb.library.system",
-        "vb.library.web", "vb.library.automation", "vb.forge", "vb.watcher", "vb.projects", "vb.embed",
+        "vb.library.web", "vb.library.automation", "vb.forge", "vb.watcher",
+        # What the blocks import lazily: documents, volume, the browser socket.
+        "pypdf", "docx", "openpyxl", "pptx", "pycaw", "pycaw.pycaw", "comtypes",
+        "websocket", "winreg", "vb.projects", "vb.embed",
         "vb.planner", "vb.progress", "vb.ui.splash", "vb.hotkey",
         # Reached only through function-level imports, and cheap insurance
         # against the analyser missing one: an absent module here is another

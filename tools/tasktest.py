@@ -50,9 +50,15 @@ def main(argv: list[str]) -> int:
     skipped = {n for n, t in tests.items() if ci and t.get("local_only")}
     run = {n: t for n, t in tests.items() if n not in skipped}
     started = time.time()
+    # Browser tests one at a time: six browsers starting at once on a busy
+    # machine missed their startup deadline, which tests the machine, not us.
+    serial = {n: t for n, t in run.items() if t["area"].endswith("web")}
+    parallel = {n: t for n, t in run.items() if n not in serial}
     with ThreadPoolExecutor(max_workers=6) as pool:
-        results = dict(zip(run, pool.map(lambda t: library.run_test(t, timeout=120),
-                                          run.values())))
+        results = dict(zip(parallel, pool.map(lambda t: library.run_test(t, timeout=120),
+                                               parallel.values())))
+    for name, test in serial.items():
+        results[name] = library.run_test(test, timeout=120)
     failed = []
     for name in sorted(run, key=lambda n: (run[n]["area"], n)):
         ok, out = results[name]
