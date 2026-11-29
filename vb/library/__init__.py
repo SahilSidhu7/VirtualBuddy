@@ -181,6 +181,8 @@ def test_script(test: dict) -> str:
             f"{test.get('imports') or ''}\n"
             "from vblib import *\n"
             "TMP = tempfile.mkdtemp(prefix='vbtest_')\n"
+            # A test's side records (the undo log) stay in its own folder.
+            "os.environ['VB_UNDO_LOG'] = os.path.join(TMP, '.undo.json')\n"
             "def _setup():\n"
             "    global TMP\n"
             f"{setup}\n"

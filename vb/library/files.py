@@ -252,6 +252,12 @@ def file_category(path: str) -> str:
 
 
 def _undo_log() -> Path:
+    """Where the last batch of moves is recorded. Tests point it into their
+    own temp folder (VB_UNDO_LOG), so they neither race each other nor
+    overwrite the user's real undo history."""
+    override = os.environ.get("VB_UNDO_LOG")
+    if override:
+        return Path(override)
     from vb import config
     return config.data_dir("library") / "undo.json"
 
@@ -449,9 +455,7 @@ TESTS = {
     "folder_size": {"setup": _w("x.txt", "12345"), "call": "folder_size(TMP)",
                     "expect": "result['bytes'] == 5 and result['files'] == 1"},
     "read_text": {"imports": "import docx",
-                  "setup": "d = docx.Document()
-d.add_paragraph('quarterly invoice')
-"
+                  "setup": "d = docx.Document()\nd.add_paragraph('quarterly invoice')\n"
                            "d.save(os.path.join(TMP, 'n.docx'))",
                   "call": "read_text(os.path.join(TMP, 'n.docx'))",
                   "expect": "'quarterly invoice' in result"},
@@ -485,7 +489,8 @@ d.add_paragraph('quarterly invoice')
     "undo_last_moves": {"call": "undo_last_moves()", "expect": "result >= 0"},
     "bulk_rename": {"setup": _w("x.jpg", "1") + "\n" + _w("y.jpg", "2"),
                     "call": "bulk_rename(sorted(list_files(TMP)), 'Trip {n:02}{ext}', apply=True)",
-                    "expect": "sorted(os.listdir(TMP)) == ['Trip 01.jpg', 'Trip 02.jpg']"},
+                    "expect": "sorted(n for n in os.listdir(TMP) if not n.startswith('.')) "
+                              "== ['Trip 01.jpg', 'Trip 02.jpg']"},
     "zip_files": {"setup": _w("z.txt", "zip me"),
                   "call": "unzip(zip_files([os.path.join(TMP, 'z.txt')], os.path.join(TMP, 'pack')))",
                   "expect": "len(result) == 1 and open(result[0]).read() == 'zip me'"},
