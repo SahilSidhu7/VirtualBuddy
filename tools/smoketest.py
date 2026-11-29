@@ -109,7 +109,10 @@ def _check_scripts(exe: Path) -> str:
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         script, out = Path(tmp) / "probe.py", Path(tmp) / "probe.out"
+        # vblib too: the agent's scripts compose library blocks, and in the
+        # packaged app that import has to resolve inside the frozen runner.
         script.write_text("import csv, json, psutil, sqlite3, statistics\n"
+                          "from vblib import file_hash, list_files, read_text\n"
                           "print('py-ok', statistics.mean([1, 2, 3]))\n", "utf-8")
         try:
             done = subprocess.run([str(exe), "--py", str(script), str(out)],

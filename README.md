@@ -4,11 +4,15 @@ A small companion that lives on your desktop and runs prebuilt skills. Type or
 talk to it, it finds the skill that matches, and either shows you the match or
 just runs it.
 
-It works on your PC, researches the web with cited sources, and answers
+Press **Alt+Shift+Space** from any app and ask. It works on your files, your
+system and your browser, researches the web with cited sources, and answers
 questions — and it **grows**: when you ask for something new it works it out
-the long way, then writes itself a tool and tests it, so the next request like
-it is one quick step. The brain is NVIDIA's free API (build.nvidia.com), so no
-graphics card is needed.
+the long way, then offers to keep the reusable parts as small building blocks,
+so the next request like it is one quick step. The brain is NVIDIA's free API
+(build.nvidia.com), so no graphics card is needed.
+
+75 built-in blocks across files, system, browser and automation are listed in
+[TASKS.md](TASKS.md), each with its own test.
 
 ```
 you › research the best budget monitors
@@ -164,18 +168,53 @@ Override with `work_models`, `fast_models`, `vision_model`, `embed_model` in
 Without a key you can still run everything local (files, processes, the file
 graph), but web answers degrade to scraped page text, and the buddy says so.
 
-## Growing: tools it writes for itself
+## Growing: blocks it writes for itself, with your yes
 
-After a request that needed real work and passed the critic, the buddy turns
-what it did into a Python function with named arguments, **runs it on the same
-request, and keeps it only if it gives the same answer**. The router then sends
-similar requests straight to it: one fast call to read the arguments, one
-script, no loop. Measured: 11.6s the first time, 0.7s after.
+What the buddy can do is a library of small, general Python functions —
+**blocks** — like `list_files(folder, pattern)`, `file_hash(path)`,
+`set_volume(percent)`, `browser_click(text)`. Tasks are compositions of blocks,
+so the code for "hash a file" is written once and reused by "find duplicates",
+"verify a backup" and whatever comes next. Scripts the agent writes import them
+with `from vblib import ...`.
 
-Tools live in `~/.virtualbuddy/tools/<name>/` as `tool.py` + `tool.json` —
-plain files you can read, edit or delete. A tool that fails three times is
-retired. Ask "make a tool that …" to build one on purpose, "what tools have you
-made" to see them, "forget the tool …" to drop one.
+When a request needs something no block covers, the loop works it out, and
+then the forge:
+
+1. proposes **new blocks** for the parts that are missing (it is shown the
+   existing library first, so it reuses rather than rewrites) and a **recipe**,
+   the whole task as one function;
+2. **tests** each new block in the sandbox against temporary files only, and
+   re-runs the recipe to check it reproduces the answer;
+3. **asks you**: *"I worked out 1 new building block (find_duplicate_files) and
+   a shortcut for this task. Save them?"* Only **Save** writes anything.
+
+Measured: finding duplicates took 26.9s through the loop; after Save, the same
+request on another folder took 2.9s through the recipe.
+
+Saved blocks live in `~/.virtualbuddy/library/` as ordinary Python files you
+can read, edit or delete. A recipe that fails three times is retired. Ask
+"make a tool that …" to build one on purpose, "what tools have you made" to see
+them, "forget the tool …" to drop one.
+
+## Small core, MCP servers
+
+The app itself is the panel, the router, the agent loop and memory. What it
+*does* lives in five MCP servers — `files`, `system`, `web`, `automation` and
+`library` — each its own process (`VirtualBuddy.exe --mcp files`), so a slow
+research run never blocks the rest, and any MCP client (Claude Desktop, Cursor)
+can use them too:
+
+```json
+{"command": "C:/Users/you/AppData/Local/Programs/VirtualBuddy/VirtualBuddy.exe",
+ "args": ["--mcp", "library"]}
+```
+
+With over a hundred tools, sending every schema on every turn would cost three
+times the tokens and make the choice worse. So every tool is **deferred**
+(OpenAI's tool-search pattern): the router's n-grams and NVIDIA embeddings score
+them against the request, the best five are offered, and the model can call
+`search_tools` to load more mid-task. Measured on four live requests: 24.9k
+prompt tokens against 67.3k with every tool offered.
 
 ## Progress, not spinners
 
@@ -286,22 +325,34 @@ vb/
   agent.py      route, confirm, run
   provider.py   NVIDIA API client: model chains, embeddings, vision
   llm.py        one-shot questions on top of it
-  forge.py      tools the buddy writes, tests and keeps
+  forge.py      proposes, tests and (on Save) keeps new blocks
+  library/      the shipped blocks: files, system, web, automation
+  servers/      the MCP servers the capabilities run in
+  mcp.py        the MCP client; mcpserver.py is the server side
+  toolindex.py  tool search: which few tools a request is shown
+  hotkey.py     the global Alt+Shift+Space shortcut
   voice.py      optional offline speech input
   web/          search, tiered fetch, extraction
   pc/           the file graph, and guarded file editing
   skills/       the skills themselves
   ui/           desktop sprite and command panel
 tools/routetest.py   route-only self test (never executes skills)
+tools/tasktest.py    every block's own test, in the sandbox
+vblib.py             `from vblib import ...` for the agent's scripts
 ```
 
 ## Testing
 
 ```bash
 python tools/routetest.py
+python tools/tasktest.py --ci
 ```
 
-79 phrasings, 60 declared and 19 deliberately unseen. The unseen ones are the
+`tasktest` runs each block's own test against temporary files (and a headless
+browser on a local page) — never your real files. `--ci` skips the ones that
+need a desktop, speakers or Wi-Fi; run it without `--ci` on a real machine.
+
+93 phrasings, 60 declared and 33 deliberately unseen. The unseen ones are the
 point: a declared phrase scores 1.00 and proves nothing.
 
 Routing is checked, execution is not. This suite must never launch an app, open

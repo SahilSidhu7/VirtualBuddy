@@ -21,6 +21,19 @@ from pathlib import Path
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+# Printing must never be how a run dies. A Windows console is cp1252, model
+# answers contain "≈" and "→", and an UnicodeEncodeError at the very end of a
+# `--once` job — after the answer was already saved — killed it anyway. In the
+# windowed build that is worse than an error: PyInstaller shows a modal
+# "Unhandled exception" dialog and the process waits on it forever, on a
+# desktop nobody may be looking at.
+for _stream in (sys.stdout, sys.stderr):
+    if _stream is not None and hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(errors="replace")
+        except (ValueError, OSError):
+            pass
+
 
 def selftest() -> int:
     from vb import __version__
