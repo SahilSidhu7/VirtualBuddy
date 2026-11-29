@@ -478,7 +478,8 @@ TESTS = {
                        "expect": "result is None or 0 <= result <= 100", "local_only": True},
     "set_brightness": {"call": "(lambda b: b is None or set_brightness(b) is not None)(get_brightness())",
                        "expect": "result", "local_only": True},
-    "get_dark_mode": {"call": "get_dark_mode()", "expect": "result in (True, False)"},
+    "get_dark_mode": {"call": "get_dark_mode()", "expect": "result in (True, False)",
+                      "local_only": True},         # a CI server image may lack the key
     "set_dark_mode": {"call": "(lambda d: set_dark_mode(d) == d)(get_dark_mode())",
                       "expect": "result", "local_only": True},
     "network_info": {"call": "network_info()",

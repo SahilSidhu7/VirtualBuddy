@@ -32,12 +32,31 @@ def _render(value) -> str:
         return f"{len(value)} groups:\n" + "\n".join(
             f"  {i}. " + "\n     ".join(group) for i, group in enumerate(value, 1))
     if isinstance(value, list) and all(isinstance(v, str) for v in value):
-        return f"{len(value)} items:\n" + "\n".join(value[:200]) + \
+        return f"{len(value)} items:\n" + "\n".join(f"  {v}" for v in value[:200]) + \
             (f"\n… and {len(value) - 200} more" if len(value) > 200 else "")
-    try:
-        return json.dumps(value, indent=1, default=str)[:8000]
-    except (TypeError, ValueError):
-        return str(value)[:8000]
+    if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
+        # Rows: one line each, fields as "key: value".
+        return f"{len(value)} found:\n" + "\n".join(
+            "  " + "  ·  ".join(f"{k}: {_short(v)}" for k, v in row.items())
+            for row in value[:100])
+    if isinstance(value, dict):
+        lines = []
+        for k, v in value.items():
+            if isinstance(v, list):
+                lines.append(f"{k} ({len(v)}):" + "".join(f"\n    {_short(x, 140)}" for x in v[:30]))
+            elif isinstance(v, dict):
+                lines.append(f"{k}: " + ", ".join(f"{a} {_short(b)}" for a, b in v.items()))
+            else:
+                lines.append(f"{k}: {_short(v, 200)}")
+        return "\n".join(lines)
+    if isinstance(value, bool):
+        return "Yes." if value else "No."
+    return str(value)[:8000]
+
+
+def _short(value, width: int = 80) -> str:
+    text = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+    return text if len(text) <= width else text[:width - 1] + "…"
 
 
 def fill_args(fn, prompt: str) -> dict:
@@ -92,6 +111,7 @@ def _skill(name: str, fn) -> Skill:
     return Skill(
         name=name, description=doc.splitlines()[0][:300],
         phrases=library.phrases(name), run=run,
+        triggers=library.triggers(name),
         slots=lambda text: fill_args(fn, text),
         danger=danger, slow=True,
         tags=["library", kind] + (["learned"] if kind == "recipe" else []),

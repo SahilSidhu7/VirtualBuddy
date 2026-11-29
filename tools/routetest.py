@@ -122,6 +122,14 @@ UNSEEN = [
     ("open brave and look for the best new mobiles", "search_in_browser"),
     ("search for gaming laptops in edge", "search_in_browser"),
     ("open brave", "open_app"),
+    # Library blocks, from the v0.11 plain-English run: the document question
+    # went to the browser's page_text, and a timed reminder became a to-do.
+    ("what does the document C:/Users/sam/memo.docx say", "read_text"),
+    ("remind me every weekday at 9 to stand up", "remind_me"),
+    ("remind me tomorrow at 09:00 to call mum", "remind_me"),
+    ("set my volume to 30", "set_volume"),
+    ("organise C:/Users/sam/Downloads by file type", "organize_by_type"),
+    ("which files in C:/Users/sam/Documents mention invoice", "search_in_files"),
 ]
 
 

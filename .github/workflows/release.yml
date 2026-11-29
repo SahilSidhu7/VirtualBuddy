@@ -57,6 +57,11 @@ jobs:
       - name: Check routing before shipping anything
         run: python tools/routetest.py
 
+      # Every library block's own test, against temp files and a headless
+      # browser. Ones needing a desktop, speakers or Wi-Fi are skipped here.
+      - name: Test every block
+        run: python tools/tasktest.py --ci
+
       - name: Build the icon
         run: python tools/make_icon.py duck
 

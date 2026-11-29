@@ -223,6 +223,17 @@ PHRASES = {
     "daily_briefing": ["good morning", "brief me on today", "what is my day like"],
 }
 
+# "remind me to buy milk" stays a to-do (add_task); a time or a repeat makes
+# it a notification at that moment.
+TRIGGERS = {
+    "remind_me": [r"\bremind me\b.*\b(at \d|every|each|daily|weekdays?|in \d+ (min|hour))",
+                  r"\b(at \d{1,2}(:\d\d)?\s*(am|pm)?|every (day|morning|weekday))\b.*\bremind",
+                  # A clock time on its own: "remind me … at 9:30" wants a ping then.
+                  r"\bat \d{1,2}(:\d\d|\s*(am|pm))"],
+    "watch_page": [r"\b(tell|let) me (know )?when\b.*\b(page|site|price|stock)\b"],
+    "add_folder_rule": [r"\b(whenever|every time|automatically)\b.*\b(move|put|file)\b"],
+}
+
 DANGER = {"cancel_job", "remove_rule"}
 
 _RULES = "os.environ['VB_RULES_FILE'] = os.path.join(TMP, 'rules.json')"

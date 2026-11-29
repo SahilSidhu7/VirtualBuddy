@@ -355,6 +355,12 @@ def _fingerprint(name: str) -> str:
         from vb import library
         for path in sorted(library.user_dir().glob("*.py")):
             parts.append(f"{path.name}:{int(path.stat().st_mtime_ns)}")
+        # And the shipped blocks themselves: their phrases and triggers live
+        # in vb/library/*.py, not in the server module, so editing them was
+        # invisible to a key built from the server's own file.
+        if not getattr(sys, "frozen", False):
+            for path in sorted(Path(library.__file__).parent.glob("*.py")):
+                parts.append(f"{path.name}:{int(path.stat().st_mtime_ns)}")
     if not getattr(sys, "frozen", False):
         import importlib.util
         for module in SERVERS.get(name, []):

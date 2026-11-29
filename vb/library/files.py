@@ -21,7 +21,8 @@ PHRASES = {
     "file_hash": ["checksum of a file", "sha256 of this file"],
     "folder_size": ["how big is this folder", "size of my downloads folder"],
     "read_text": ["read this pdf", "get the text out of a word document",
-                  "what does this spreadsheet say"],
+                  "what does this spreadsheet say", "what does this document say",
+                  "summarise this file", "open and read this docx"],
     "move_files": ["move these files into a folder"],
     "copy_files": ["copy these files to a backup folder"],
     "recycle_files": ["send these files to the recycle bin"],
@@ -435,8 +436,11 @@ PHRASES.update({
 })
 
 # Shipped blocks that change things on disk ask first. organize_by_type and
-# bulk_rename only preview unless told to apply.
-DANGER = {"move_files", "recycle_files", "undo_last_moves"}
+# bulk_rename preview by default, but their arguments are filled by a model
+# from the request — "organise my downloads" reasonably becomes apply=True —
+# so they ask too. A preview costs one click; an unasked move costs trust.
+DANGER = {"move_files", "recycle_files", "undo_last_moves", "organize_by_type",
+          "bulk_rename"}
 
 
 def _w(name: str, text: str) -> str:

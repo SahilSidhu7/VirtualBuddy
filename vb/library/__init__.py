@@ -159,6 +159,22 @@ def phrases(name: str) -> list[str]:
     return []
 
 
+def triggers(name: str) -> list[str]:
+    """Giveaway patterns for a shipped block (module-level TRIGGERS), the
+    same bounded router bonus the built-in skills get. "remind me … at 9"
+    is a notification, "remind me to …" is a to-do, and only a word like
+    "at" or "every" tells them apart."""
+    for area in AREAS:
+        try:
+            module = importlib.import_module(f"vb.library.{area}")
+        except ImportError:
+            continue
+        found = getattr(module, "TRIGGERS", {}).get(name)
+        if found:
+            return list(found)
+    return []
+
+
 def area_of(fn: Callable) -> str:
     module = getattr(fn, "__module__", "") or ""
     for area in AREAS:

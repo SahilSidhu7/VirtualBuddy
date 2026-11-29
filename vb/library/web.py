@@ -358,7 +358,7 @@ PHRASES = {
     "browser_switch": ["switch to the youtube tab"],
     "browser_close": ["close this tab", "close the github tab"],
     "browser_quit": ["close the browser"],
-    "page_text": ["read this page", "what does the current tab say"],
+    "page_text": ["read the page open in the browser", "what does the current browser tab say"],
     "page_links": ["list the links on this page"],
     "browser_click": ["click the next button", "click sign in", "press the search button"],
     "browser_type": ["type my email into the box", "search the site for headphones"],
