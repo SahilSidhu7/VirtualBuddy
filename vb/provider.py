@@ -231,6 +231,7 @@ def chat(messages: list[dict], tools: list[dict] | None = None, *,
         return payload
 
     out, model = _post_chain(chain(tier), build, timeout)
+    _state["usage"] = out.get("usage") or {}
     choice = (out.get("choices") or [{}])[0]
     return choice.get("message") or {}, model
 

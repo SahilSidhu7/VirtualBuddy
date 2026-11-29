@@ -43,6 +43,7 @@ class Reply:
     error: str | None = None
     backend: str = ""
     model: str = ""
+    prompt_tokens: int = 0       # what this turn cost, for measuring the menu
 
     def __bool__(self) -> bool:
         return self.error is None
@@ -115,8 +116,9 @@ def _api_chat(messages: list[dict], tools: list[dict] | None, tier: str,
         calls = parse_text_tool_calls(content)
         if calls:
             content = strip_json_blocks(content)
+    usage = provider._state.get("usage") or {}
     return Reply(content=content, tool_calls=calls[:1], backend="nvidia",
-                 model=model)
+                 model=model, prompt_tokens=int(usage.get("prompt_tokens") or 0))
 
 
 # -------------------------------------------------------------- Claude Code

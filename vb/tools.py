@@ -14,7 +14,6 @@ list stays short instead of growing to sixty entries.
 from __future__ import annotations
 
 import inspect
-import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -241,6 +240,26 @@ def _tool_finish(answer: str) -> Result:
     return Result(text=answer or "")
 
 
+def _tool_search_tools(query: str) -> Result:
+    """Find more tools when none of the ones you have fits. Describe what you
+    need to do ("resize images", "change the volume"); the matching tools
+    become callable from your next step."""
+    from vb import toolindex
+    hits = toolindex.index().search(query, k=5)
+    if not hits:
+        return Result(ok=False, text="No tool matches that. Use run_python.")
+    known = all_tools()
+    lines = []
+    for name, _score in hits:
+        tool = known.get(name)
+        if tool:
+            args = ", ".join(tool.params) or "no arguments"
+            lines.append(f"- {name}({args}): "
+                         f"{tool.description.strip().splitlines()[0][:120]}")
+    return Result(text="Now available:\n" + "\n".join(lines),
+                  data=[name for name, _ in hits])
+
+
 PRIMITIVES = [
     Tool("run_python", _tool_run_python.__doc__ or "",
          {"code": {"type": "string", "description": "the script to run"}},
@@ -266,7 +285,14 @@ PRIMITIVES = [
          {"answer": {"type": "string",
                      "description": "the complete answer for the user"}},
          ["answer"], _tool_finish, tags=["control"]),
+    Tool("search_tools", _tool_search_tools.__doc__ or "",
+         {"query": {"type": "string",
+                    "description": "what you need a tool for"}},
+         ["query"], _tool_search_tools, tags=["control"]),
 ]
+
+
+PRIMITIVE_NAMES = {t.name for t in PRIMITIVES} | {"search_tools"}
 
 
 # ------------------------------------------------------------------ the list
@@ -353,77 +379,36 @@ def _router():
     return _router_cache
 
 
-def relevant(request: str, top: int = 6) -> list[str]:
-    """The tools worth offering for this request.
+MENU = 5                  # deferred tools offered up front; search_tools finds more
 
-    Handing a small model all thirty-odd tools is the single biggest cause of
-    it wandering: asked to count files it will reach for disk_hogs, then
-    list_tasks, because they are there and they sound vaguely related. The
-    router already scores every skill against the request in under a
-    millisecond, so the menu is cut to the ones that scored, plus the
-    primitives, which are always on.
 
-    Cheap in every sense — no model call, and a shorter tool list is fewer
-    tokens in every turn of the loop.
+def relevant(request: str, top: int = MENU) -> list[str]:
+    """The tools worth offering for this request: tool search.
+
+    Every tool is deferred. `vb.toolindex` scores them all against the request
+    — the router's n-grams and trigger bonuses blended with embeddings — and
+    the best few are offered with the primitives. If none fits, the model
+    calls `search_tools` and the loop loads what it finds.
+
+    A short menu is the cheapest accuracy there is: handed every tool, a
+    small model asked to count files reached for disk_hogs, then list_tasks,
+    because they were there and sounded vaguely related.
     """
     always = [t.name for t in PRIMITIVES]
     try:
-        ranked = _router().rank(request, top=top)
+        from vb import toolindex
+        hits = toolindex.index().search(request, k=top)
     except Exception:
-        # Scoring failed, so fall back to the primitives alone. Offering
-        # everything instead would be the opposite of what this is for: the
-        # long menu is the problem, and a broken router is no reason to hand
-        # the model all thirty-three.
+        # Search failed: the primitives alone, never the whole catalogue.
         return always
-    # A score floor, not just a ranking. `rank(top=6)` always returns six, so
-    # a request that matches nothing well still got six confident-looking
-    # suggestions — which is how counting files came to be offered `disk_hogs`
-    # and `pc_health`, and how "save a summary to a file" was offered
-    # `delete_file`. Below the floor the primitives are a better answer than
-    # the nearest skill, and irreversible skills have to clear a higher bar
-    # before being put in front of a model that is guessing.
+    # A floor as well as a cap: the top five always exist, but a request
+    # that matches nothing well should get the primitives, not five
+    # confident-looking strangers — that is how "save a summary to a file"
+    # was once offered `delete_file`. Irreversible tools need a clear match.
     known = all_tools()
-    picked = []
-    for match in ranked:
-        name = match.skill.name
-        if name not in known:
-            continue
-        floor = DANGER_FLOOR if known[name].danger else SCORE_FLOOR
-        if match.score >= floor:
-            picked.append(name)
-    # Capped, not just filtered. With MCP servers attached the scored list can
-    # grow back to the length the narrowing exists to prevent — a filesystem
-    # server alone adds fourteen tools, four of which will match any request
-    # mentioning a file. The primitives are never cut; they are what the model
-    # falls back to when nothing specific fits.
-    chosen = list(dict.fromkeys(picked + _matching_mcp(request)))[:MAX_MENU]
-    return list(dict.fromkeys(chosen + always))
-
-
-_WORDS = re.compile(r"[a-z0-9]{4,}")
-
-
-def _matching_mcp(request: str, limit: int = 4) -> list[str]:
-    """MCP tools whose name or description overlaps the request.
-
-    The router only knows about skills, so borrowed tools would never be
-    offered at all without this. Word overlap is crude, but the alternative is
-    either offering every remote tool — the long-menu problem again — or paying
-    a model call to choose, on every request.
-    """
-    words = set(_WORDS.findall((request or "").lower()))
-    if not words:
-        return []
-    scored = []
-    for tool in all_tools().values():
-        if "mcp" not in tool.tags:
-            continue
-        text = f"{tool.name} {tool.description}".lower()
-        hits = len(words & set(_WORDS.findall(text)))
-        if hits:
-            scored.append((hits, tool.name))
-    scored.sort(reverse=True)
-    return [name for _hits, name in scored[:limit]]
+    picked = [name for name, score in hits if name in known and
+              score >= (DANGER_FLOOR if known[name].danger else SCORE_FLOOR)]
+    return list(dict.fromkeys(picked + always))
 
 
 def schemas(names: list[str] | None = None) -> list[dict]:

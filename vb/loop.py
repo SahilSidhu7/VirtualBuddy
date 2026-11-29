@@ -87,6 +87,7 @@ class Step:
     ok: bool = True
     seconds: float = 0.0
     approved: bool | None = None       # None when approval was not needed
+    loaded: list[str] = field(default_factory=list)   # tools search_tools found
 
     def describe(self, width: int = 40) -> str:
         """One line naming the call. `width` caps each argument.
@@ -117,6 +118,7 @@ class Outcome:
     seconds: float = 0.0
     escalated: bool = False
     learned: str = ""          # title of the skill this run taught itself
+    prompt_tokens: int = 0     # summed over every model turn of the run
     # True when the answer was assembled by the harness from a step's output
     # rather than written by the model. The user should not care; a training
     # set very much does, because recording harness prose as if the model had
@@ -205,6 +207,8 @@ def _dispatch(call: backends.ToolCall, approve: ApprovalFn | None,
         step.seconds = time.time() - started
         tools.set_approved(call.name, False)     # approval is per call, never sticky
 
+    if isinstance(out, Result) and call.name == "search_tools":
+        step.loaded = list(out.data or [])
     if isinstance(out, Result):
         step.ok = out.ok
         step.output = (out.text or "") + (f"\n{out.detail}" if out.detail else "")
@@ -325,6 +329,7 @@ def run(request: str, *, approve: ApprovalFn | None = None,
         # 30s remaining spends the whole overrun before anyone notices.
         budget = max(20, min(120 if tier != "hard" else 240, int(left)))
         reply = backends.chat(messages, schemas, tier=tier, timeout=budget)
+        outcome.prompt_tokens += reply.prompt_tokens
         if not reply:
             outcome.ok = False
             outcome.note = reply.error or "The model did not answer."
@@ -414,6 +419,13 @@ def run(request: str, *, approve: ApprovalFn | None = None,
         step_no += 1
         step = _dispatch(call, approve, step_no, offered)
         outcome.steps.append(step)
+        # Tool search: what it found becomes callable from the next turn. The
+        # schemas go on the end of the list, so everything before them — and
+        # the provider's cached prompt prefix — stays the same.
+        fresh = [n for n in step.loaded if n not in offered and tools.get(n)]
+        if fresh:
+            offered.extend(fresh)
+            schemas = schemas + tools.schemas(fresh)
         bad_turns = 0 if step.ok else bad_turns + 1
         if bad_turns >= ESCALATE_AFTER and tier == "work":
             tier, outcome.escalated = "hard", True

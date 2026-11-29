@@ -152,6 +152,7 @@ def record(outcome, system: str = "", offered: list[str] | None = None) -> bool:
         "label": "good" if (outcome.ok and outcome.answer and passed) else "bad",
         "why": "" if passed else (outcome.verdict.summary if outcome.verdict else ""),
         "steps": len(outcome.steps),
+        "prompt_tokens": getattr(outcome, "prompt_tokens", 0),
         "seconds": round(outcome.seconds, 1),
         "escalated": outcome.escalated,
         # Which front end asked. Blank means a script or the harvester.

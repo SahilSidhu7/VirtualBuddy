@@ -102,7 +102,7 @@ class Router:
         self._names = owners
         self._matrix = textvec.encode(texts) if texts else None
 
-    def rank(self, prompt: str, top: int = 3) -> list[Match]:
+    def rank(self, prompt: str, top: int = 3, *, slots: bool = True) -> list[Match]:
         """Best skills for this prompt, highest score first."""
         if self._matrix is None or not prompt.strip():
             return []
@@ -133,7 +133,7 @@ class Router:
             if score < SHOW_THRESHOLD:
                 break
             sk = self.skills[name]
-            out.append(Match(skill=sk, score=score, slots=sk.extract(prompt)))
+            out.append(Match(skill=sk, score=score, slots=sk.extract(prompt) if slots else {}))
         return _safety_first(out)
 
     def best(self, prompt: str) -> Match | None:
