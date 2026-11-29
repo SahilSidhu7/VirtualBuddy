@@ -172,6 +172,69 @@ def pythonpath() -> str:
     return str(Path(__file__).resolve().parents[2])
 
 
+def test_script(test: dict) -> str:
+    """A block test as a script: `setup` makes files under TMP, `call` runs
+    the block, `expect` is a boolean about `result`. Prints PASS."""
+    setup = "\n".join("    " + line for line in
+                      (test.get("setup") or "pass").splitlines())
+    return ("import tempfile, os\n"
+            f"{test.get('imports') or ''}\n"
+            "from vblib import *\n"
+            "TMP = tempfile.mkdtemp(prefix='vbtest_')\n"
+            "def _setup():\n"
+            "    global TMP\n"
+            f"{setup}\n"
+            "_setup()\n"
+            f"result = {test['call']}\n"
+            f"assert ({test['expect']}), 'unexpected result: ' + repr(result)[:300]\n"
+            "print('PASS')\n")
+
+
+def run_test(test: dict, pending: Path | None = None,
+             timeout: int = 90) -> tuple[bool, str]:
+    """Run one block test in the sandbox. (passed, output)."""
+    from vb import sandbox
+    if pending:
+        os.environ["VB_LIBRARY_PENDING"] = str(pending)
+    try:
+        done = sandbox.run_python(test_script(test), timeout=timeout)
+    finally:
+        os.environ.pop("VB_LIBRARY_PENDING", None)
+    out = (done.output or "").strip()
+    return done.ok and "PASS" in out, out
+
+
+def shipped_tests() -> dict[str, dict]:
+    """Every shipped block's test, from each area module's TESTS dict."""
+    tests = {}
+    for area in AREAS:
+        try:
+            module = importlib.import_module(f"vb.library.{area}")
+        except ImportError:
+            continue
+        for name, test in getattr(module, "TESTS", {}).items():
+            tests[name] = {**test, "area": area}
+    return tests
+
+
+def shipped_danger(name: str) -> bool | None:
+    """True/False for a shipped block (its module's DANGER set says), None
+    for a user block — those are judged by the sandbox classifier instead.
+
+    Shipped blocks are code written and reviewed here, and the classifier
+    flags every `subprocess` call: `wifi_status` reading `netsh` would ask
+    permission every time, and a user asked to approve harmless things learns
+    to approve everything."""
+    for area in AREAS:
+        try:
+            module = importlib.import_module(f"vb.library.{area}")
+        except ImportError:
+            continue
+        if name in _public(vars(module), module.__name__):
+            return name in getattr(module, "DANGER", set())
+    return None
+
+
 def invalidate() -> None:
     global _cache
     _cache = None

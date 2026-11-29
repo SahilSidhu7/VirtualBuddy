@@ -278,7 +278,7 @@ def _stage(proposal: Proposal) -> None:
 
 
 def _run(code: str, staging: Path, timeout: int = 90) -> tuple[bool, str]:
-    """Run a test script with the staged blocks importable via vblib."""
+    """Run a script with the staged blocks importable via vblib."""
     import os
     os.environ["VB_LIBRARY_PENDING"] = str(staging)
     try:
@@ -291,22 +291,8 @@ def _run(code: str, staging: Path, timeout: int = 90) -> tuple[bool, str]:
 def _test(proposal: Proposal, outcome) -> str:
     for block in proposal.blocks:
         progress.say(f"Testing {block['name']}…")
-        t = block["test"]
-        setup = "\n".join("    " + line for line in
-                          (t.get("setup") or "pass").splitlines())
-        script = (
-            "import tempfile, os\n"
-            "from vblib import *\n"
-            "TMP = tempfile.mkdtemp(prefix='vbtest_')\n"
-            "def _setup():\n"
-            "    global TMP\n"
-            f"{setup}\n"
-            "_setup()\n"
-            f"result = {t['call']}\n"
-            f"assert ({t['expect']}), 'unexpected result: ' + repr(result)[:300]\n"
-            "print('PASS')\n")
-        ok, out = _run(script, proposal.staging)
-        if not ok or "PASS" not in out:
+        ok, out = library.run_test(block["test"], pending=proposal.staging)
+        if not ok:
             return f"{block['name']} failed its test: {out[-300:]}"
         block["test_passed"] = True
     recipe = proposal.recipe

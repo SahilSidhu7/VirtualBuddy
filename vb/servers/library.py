@@ -72,8 +72,10 @@ def _skill(name: str, fn) -> Skill:
         source = ""
     verdict = sandbox.classify(source, python=True)
     kind = library.kind(name)
-    danger = verdict.action == "confirm" or (
-        kind == "recipe" and any(f"{d}(" in source for d in _dangerous()))
+    shipped = library.shipped_danger(name)
+    danger = shipped if shipped is not None else (
+        verdict.action == "confirm" or (
+            kind == "recipe" and any(f"{d}(" in source for d in _dangerous())))
     doc = (inspect.getdoc(fn) or name.replace("_", " ")).strip()
 
     def run(**args):
@@ -105,6 +107,11 @@ def _dangerous() -> set[str]:
     if _danger_cache is None:
         _danger_cache = set()
         for name, fn in library.load().items():
+            shipped = library.shipped_danger(name)
+            if shipped is not None:
+                if shipped:
+                    _danger_cache.add(name)
+                continue
             try:
                 if sandbox.classify(inspect.getsource(fn), python=True).action != "allow":
                     _danger_cache.add(name)

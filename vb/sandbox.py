@@ -313,7 +313,11 @@ def run_python(code: str, *, timeout: int = DEFAULT_TIMEOUT,
 
     home = workspace()
     home.mkdir(parents=True, exist_ok=True)
-    script = home / f"_step_{int(time.time() * 1000)}.py"
+    # Unique, not a timestamp: two scripts started in the same millisecond —
+    # the forge testing blocks while the loop runs one — wrote over each
+    # other, and each ran a mixture of both.
+    import uuid
+    script = home / f"_step_{uuid.uuid4().hex[:12]}.py"
     try:
         script.write_text(code, "utf-8")
     except OSError as exc:

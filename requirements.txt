@@ -22,3 +22,9 @@ send2trash>=1.8
 #   playwright        tier-2 browser for JS-heavy sites and clicking
 #   vosk, sounddevice voice input
 #   pyttsx3           spoken replies
+
+# Documents: read PDFs, Word, Excel and PowerPoint (vb/library/files.py read_text)
+pypdf>=4.0
+python-docx>=1.1
+openpyxl>=3.1
+python-pptx>=0.6
