@@ -128,6 +128,13 @@ def _call(skills: dict[str, Skill], name: str, args: dict) -> dict:
     args = dict(args or {})
     prompt = args.pop("_prompt", None)
     preview = args.pop("_preview", False)
+    if preview and prompt is not None and "library" in skill.tags:
+        # Library blocks read their arguments with a model call. The router
+        # previews its top matches on every request, and paying a model call
+        # per candidate just to draw a confirm card is not worth it: they
+        # are read when the block actually runs.
+        return {"content": [{"type": "text", "text": "{}"}],
+                "_meta": {"vb": {"args": {"_prompt": prompt}}}}
     if prompt is not None and not args:
         args = {k: v for k, v in skill.extract(prompt).items() if v is not None}
     if preview:

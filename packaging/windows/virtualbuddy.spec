@@ -31,7 +31,10 @@ a = Analysis(
         "vb.mcpserver", "vb.servers", "vb.servers.__main__",
         "vb.servers.agenda", "vb.servers.apps", "vb.servers.browsing",
         "vb.servers.filework", "vb.servers.pcgraph", "vb.servers.procs",
-        "vb.servers.todo", "vb.servers.websearch", "vb.projects", "vb.embed",
+        "vb.servers.todo", "vb.servers.websearch", "vb.servers.library",
+        # The block library, importable as `vblib` from the agent's scripts.
+        "vblib", "vb.library", "vb.library.files", "vb.library.system",
+        "vb.library.web", "vb.library.automation", "vb.forge", "vb.projects", "vb.embed",
         "vb.planner", "vb.progress", "vb.ui.splash", "vb.hotkey",
         # Reached only through function-level imports, and cheap insurance
         # against the analyser missing one: an absent module here is another

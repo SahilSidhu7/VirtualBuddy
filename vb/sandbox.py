@@ -322,6 +322,13 @@ def run_python(code: str, *, timeout: int = DEFAULT_TIMEOUT,
 
     progress.say("Running a script…")
     frozen = getattr(sys, "frozen", False)
+    # `from vblib import ...` — the block library — from any script. Frozen,
+    # the runner is the app's own interpreter and already has it.
+    from vb import library
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8",
+           "PYTHONPATH": os.pathsep.join(
+               p for p in (library.pythonpath(), os.environ.get("PYTHONPATH", ""))
+               if p)}
     sink = script.with_suffix(".out")
     argv = ([sys.executable, "--py", str(script), str(sink)] if frozen
             else [sys.executable, str(script)])
@@ -331,7 +338,7 @@ def run_python(code: str, *, timeout: int = DEFAULT_TIMEOUT,
                               text=True, cwd=str(home), timeout=timeout,
                               encoding="utf-8", errors="replace",
                               creationflags=NO_WINDOW,
-                              env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+                              env=env)
     except subprocess.TimeoutExpired:
         took = time.time() - started
         _log("python", code, verdict, None, took)

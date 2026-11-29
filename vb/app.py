@@ -29,7 +29,7 @@ class App:
 
         traces.set_source("panel")
         load_all()
-        from vb import mcp
+        from vb import forge, mcp
         mcp.warm()
         self.agent = Agent()
 
@@ -39,12 +39,21 @@ class App:
         self.panel.withdraw()
         self.visible = False
         self._return_to = 0         # the window the hotkey was pressed over
+        # New blocks from a run that worked: put the Save question in the
+        # panel. If it is closed, the question waits there for next time.
+        forge.on_proposal(lambda proposal: self.root.after(
+            0, self._offer_save, proposal))
         from vb import hotkey
         combo = config.get("hotkey") or "alt+shift+space"
         ok, self.hotkey_note = hotkey.start(
             combo, lambda: self.root.after(0, self.toggle_bar))
         if not ok:
             self.root.after(1500, lambda: self._say_hotkey_problem())
+
+    def _offer_save(self, proposal):
+        self.panel.offer_save(proposal)
+        self.pet.set_state("talk")
+        self.root.after(1500, lambda: self.pet.set_state("idle"))
 
     # -- command bar -----------------------------------------------------
     def toggle_bar(self):

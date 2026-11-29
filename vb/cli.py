@@ -67,6 +67,22 @@ def _show_task(turn, agent) -> None:
         print("  " + res.detail)
 
 
+def _offer_saves() -> None:
+    """Blocks the forge tested in the background, waiting on a yes."""
+    from vb import forge
+    for proposal in forge.pending():
+        print(f"\n   {proposal.summary()}")
+        for block in proposal.blocks:
+            print(f"     + {block['code'].strip().splitlines()[0]}")
+        if proposal.recipe:
+            print(f"     + {proposal.recipe['code'].strip().splitlines()[0]}  (shortcut)")
+        if input("   save? [y/N] ").strip().lower() in ("y", "yes"):
+            print("   " + forge.save(proposal))
+        else:
+            forge.discard(proposal)
+            print("   not saved.")
+
+
 def _choose_model() -> None:
     """List what the API key can reach, and let the user put one first."""
     from vb import provider
@@ -155,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     print(BANNER)
     print(f"({len(skills)} skills, mode: {config.get('mode')})\n")
     while True:
+        _offer_saves()
         try:
             line = input("you › ").strip()
         except (EOFError, KeyboardInterrupt):

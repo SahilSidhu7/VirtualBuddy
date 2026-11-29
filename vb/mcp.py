@@ -350,6 +350,11 @@ def _fingerprint(name: str) -> str:
     the modules' modification times when running from a checkout."""
     from vb.servers import SERVERS
     parts = [_version()]
+    if name == "library":
+        # The user's shelf changes at runtime, every time a block is saved.
+        from vb import library
+        for path in sorted(library.user_dir().glob("*.py")):
+            parts.append(f"{path.name}:{int(path.stat().st_mtime_ns)}")
     if not getattr(sys, "frozen", False):
         import importlib.util
         for module in SERVERS.get(name, []):
@@ -439,6 +444,42 @@ def builtin_skills() -> list:
         listed = dict(zip(servers, pool.map(builtin_tools, servers)))
     return [_skill_for(server, schema)
             for name, server in servers.items() for schema in listed[name]]
+
+
+_listeners: list = []
+
+
+def on_change(fn) -> None:
+    """Called after a server's tools change, so routers can rebuild."""
+    _listeners.append(fn)
+
+
+def reload(name: str) -> int:
+    """Restart one built-in server and swap its tools in the registry.
+
+    Used after a block is saved: the library server re-reads the shelf, the
+    stand-in skills are replaced, and the router and tool index see the new
+    block without restarting the app. Returns the tool count."""
+    from vb import registry, tools
+    server = builtin()[name]
+    with server._lock:
+        server.stop()
+        server._dead, server._restarts = False, 0
+    registry_skills = registry.all_skills()
+    for key in [k for k, sk in registry_skills.items()
+                if "mcp" in sk.tags and name in sk.tags]:
+        registry_skills.pop(key, None)
+    fresh = [_skill_for(server, schema) for schema in builtin_tools(name)]
+    for skill in fresh:
+        registry_skills.setdefault(skill.name, skill)
+    tools.all_tools(refresh=True)
+    tools._router_cache = None
+    for fn in list(_listeners):
+        try:
+            fn()
+        except Exception:
+            pass
+    return len(fresh)
 
 
 def warm() -> None:

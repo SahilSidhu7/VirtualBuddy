@@ -170,6 +170,23 @@ class Panel(tk.Toplevel):
                                width=44, height=24, size=9)
         self.good_btn.pack(side="right", padx=2)
 
+        # Keep what was learned? The forge proposes new blocks in the
+        # background after a run that worked; nothing is written to the
+        # library until this gets a Save.
+        self.save_strip = tk.Frame(self, bg=t.surface, highlightthickness=1,
+                                   highlightbackground=t.line)
+        self.save_no = Button(self.save_strip, "Not now", self._save_no, t,
+                              width=64, height=24, size=9)
+        self.save_no.pack(side="right", padx=(2, 8), pady=6)
+        self.save_yes = Button(self.save_strip, "Save", self._save_yes, t,
+                               primary=True, width=50, height=24, size=9)
+        self.save_yes.pack(side="right", padx=2, pady=6)
+        self.save_lbl = tk.Label(self.save_strip, text="", bg=t.surface, fg=t.text,
+                                 font=font(t, 9), anchor="w", justify="left",
+                                 wraplength=W - 2 * PAD - 140)
+        self.save_lbl.pack(side="left", fill="x", expand=True, padx=(10, 4), pady=6)
+        self._offer = None
+
         self.foot = tk.Label(self, text="", bg=t.base, fg=t.text_faint,
                              font=font(t, 9), anchor="w")
         self.foot.pack(fill="x", padx=PAD, pady=(0, 10))
@@ -289,6 +306,43 @@ class Panel(tk.Toplevel):
 
     def _hide_judge(self):
         self.judge.pack_forget()
+
+    # ------------------------------------------------- keeping new blocks
+    def offer_save(self, proposal):
+        """Ask whether to keep the blocks the forge just tested."""
+        self._offer = proposal
+        self.save_lbl.configure(text=proposal.summary())
+        self.save_yes.pack(side="right", padx=2, pady=6, before=self.save_no)
+        self.save_no.pack(side="right", padx=(2, 8), pady=6)
+        self.save_strip.pack(fill="x", padx=PAD, pady=(0, 4), before=self.foot)
+
+    def _save_yes(self):
+        from vb import forge
+        proposal, self._offer = self._offer, None
+        if not proposal:
+            return
+        self.save_yes.pack_forget()
+        self.save_no.pack_forget()
+        self.save_lbl.configure(text="Saving…")
+
+        def work():
+            try:
+                note = forge.save(proposal)
+            except Exception as exc:
+                note = f"Could not save: {exc}"
+            self.after(0, self._saved, note)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _saved(self, note: str):
+        self.save_lbl.configure(text=note)
+        self.after(3000, self.save_strip.pack_forget)
+
+    def _save_no(self):
+        from vb import forge
+        proposal, self._offer = self._offer, None
+        if proposal:
+            forge.discard(proposal)
+        self.save_strip.pack_forget()
 
     def _judge(self, verdict: str):
         """Record the person's opinion of the answer on screen.

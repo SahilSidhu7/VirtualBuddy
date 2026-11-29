@@ -20,6 +20,7 @@ SERVERS: dict[str, list[str]] = {
     "system": ["vb.servers.procs", "vb.servers.apps"],
     "web": ["vb.servers.websearch", "vb.servers.browsing"],
     "automation": ["vb.servers.agenda", "vb.servers.todo"],
+    "library": ["vb.servers.library"],
 }
 
 

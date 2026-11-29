@@ -44,7 +44,7 @@ class Skill:
     """
     schema: dict | None = None
     """Explicit parameters, for skills whose function takes **kwargs — the
-    tools the buddy wrote itself (`vb.forge`). {"params": {...}, "required": [...]}"""
+    MCP tools and library blocks. {"params": {...}, "required": [...]}"""
     triggers: list[str] = field(default_factory=list)
     """Regexes that give this skill away.
 
@@ -109,17 +109,17 @@ def load_all() -> dict[str, Skill]:
     if not _mcp_loaded:
         _mcp_loaded = True
         try:
+            # v0.10's auto-saved tools become recipes in the library, once.
+            from vb import forge
+            forge.migrate_old_tools()
+        except Exception:
+            pass
+        try:
             from vb import mcp
             for proxy in mcp.builtin_skills():
                 _REGISTRY.setdefault(proxy.name, proxy)
         except Exception:
             pass
-    # And the tools the buddy wrote for itself, which live in the data folder.
-    try:
-        from vb import forge
-        forge.register_all(_REGISTRY)
-    except Exception:
-        pass
     return _REGISTRY
 
 

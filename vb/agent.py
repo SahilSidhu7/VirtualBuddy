@@ -22,7 +22,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from vb import config, forge, loop, planner, progress, testlog
+from vb import config, forge, loop, mcp, planner, progress, testlog
 from vb.planner import Plan
 from vb.registry import Result
 from vb.router import AUTO_THRESHOLD, Match, Router
@@ -126,9 +126,9 @@ class Agent:
         # the thread of one sitting, not a fact worth keeping between runs, and
         # writing it to disk would be the wrong kind of permanence.
         self.history: list[dict] = []
-        # A tool forged in the background has to become routable without a
+        # A block saved in the background has to become routable without a
         # restart, or "faster next time" would mean "faster next launch".
-        forge.on_change(self.router._build)
+        mcp.on_change(self.router._build)
 
     def _remember(self, prompt: str, result: "Result | None") -> None:
         """Add one completed exchange to the running history."""
@@ -169,6 +169,17 @@ class Agent:
         # the arguments and one script, instead of the whole loop. It runs
         # without asking unless it can change something.
         top = turn.matches[0] if turn.matches else None
+        # A building block can match a request word for word ("find duplicate
+        # files") and hand back raw data, while the recipe made from the same
+        # task scores a shade lower and writes an answer. When a recipe is that
+        # close, the person gets the recipe.
+        if top and "block" in top.skill.tags:
+            recipe = next((m for m in turn.matches[1:] if "recipe" in m.skill.tags
+                           and m.score >= top.score - 0.15), None)
+            if recipe:
+                turn.matches.remove(recipe)
+                turn.matches.insert(0, recipe)
+                top = recipe
         if (top and "learned" in top.skill.tags and top.score >= LEARNED_THRESHOLD
                 and not followup and not _looks_multi_step(prompt)):
             turn.auto = not top.skill.danger
@@ -235,6 +246,8 @@ class Agent:
                               f"{type(exc).__name__}: {exc}")
         if not isinstance(out, Result):
             out = Result(text=str(out))
+        if "recipe" in match.skill.tags:
+            forge.record_use(match.skill.name, out.ok)
         if not out.ok and "learned" in match.skill.tags and question:
             # The quick way failed, so do it the slow way rather than hand the
             # user an error. The failure is already counted against the tool;

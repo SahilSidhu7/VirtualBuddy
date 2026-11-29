@@ -274,7 +274,8 @@ def run(request: str, *, approve: ApprovalFn | None = None,
     known = memory.context_for(request)
     procedure = learning.context_for(request)
     system = SYSTEM + (f"\n\n{known}" if known else "") \
-                    + (f"\n\n{procedure}" if procedure else "")
+                    + (f"\n\n{procedure}" if procedure else "") \
+                    + _blocks_for(request)
     # Not every tool, only the ones this request scored against. See
     # tools.relevant: a shorter menu is the cheapest accuracy there is.
     offered = tools.relevant(request)
@@ -492,6 +493,27 @@ def run(request: str, *, approve: ApprovalFn | None = None,
     if _record_episode:
         _after(outcome, system, offered)
     return outcome
+
+
+def _blocks_for(request: str, k: int = 8) -> str:
+    """The library blocks a script for this request could use, as signatures.
+
+    Composing `list_files` and `file_hash` in five lines is faster and less
+    wrong than rewriting both, but only if the model knows they exist. They
+    are importable from any run_python script; this is the menu."""
+    try:
+        from vb import library, toolindex
+        blocks = library.load()
+        names = [n for n, _ in toolindex.index().search(request, k=20)
+                 if n in blocks][:k]
+    except Exception:
+        return ""
+    if not names:
+        return ""
+    lines = "\n".join("- " + library.signature(blocks[n]) for n in names)
+    return ("\n\nLibrary blocks you can use inside run_python with "
+            "`from vblib import name` (reuse these rather than rewriting them; "
+            f"each is also callable directly as a tool):\n{lines}")
 
 
 def _after(outcome: Outcome, system: str, offered: list[str]) -> None:

@@ -1,203 +1,124 @@
-"""Tools the buddy writes for itself, so the second time is fast.
+"""Growing the block library from work that went well — with the user's yes.
 
-`learning.py` already keeps notes: after a good run it writes down how the job
-was done, and the next similar request gets that note in its prompt. That
-helps the model choose, but the model still runs the whole loop — five or ten
-API calls and a few scripts — every single time.
+After a run that worked, passed the critic and did real work (ran a script, or
+took several steps), the work model is shown what the loop did and the blocks
+that already exist, and asked for two things:
 
-This is the next step up. After a run that worked and survived the critic,
-the work model turns what the loop did into one Python function with named
-arguments. The function is **run before it is kept**, on the same request the
-loop just answered, and kept only if it gives the same answer. From then on
-the router can send a matching request straight to it: one fast-model call to
-fill in the arguments, one script, no loop.
+* **new blocks**: small general functions for the parts no existing block
+  covers — `file_hash(path)`, not `hash_the_jpgs_on_my_desktop()`;
+* **a recipe**: the whole task as one function that calls blocks, with the
+  request's phrasings, so the same request next time runs directly.
 
-On disk, one folder per tool in `~/.virtualbuddy/tools/<name>/`:
+Nothing is trusted on sight. Each new block comes with a test that runs in the
+sandbox against temporary files only; a test that names a real path is refused
+outright, because a generated test for `recycle_files` pointed at the user's
+Desktop is exactly the accident this guards against. The recipe is re-run on
+the original request and must reproduce the loop's answer — unless it moves or
+deletes things, in which case running it again is not a test, it is a second
+copy of the side effect, and the block tests have to carry it.
 
-    tool.json   name, description, phrases, params, counters
-    tool.py     `def run(...) -> str`, the code itself
-
-Plain files on purpose. They can be read, edited or deleted by hand, and a tool
-that turns out wrong is quarantined after three failures rather than trusted
-forever.
+Then it **asks**. The proposal waits until the user says Save or Not now; only
+Save writes to `~/.virtualbuddy/library/`, reloads the library server and
+re-indexes. Not now writes nothing at all.
 """
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
+import tempfile
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from vb import config, progress, sandbox
+from vb import config, library, progress, sandbox
 
-MAX_FAILS = 3
-MAX_TOOLS = 150
-SCRIPT_TIMEOUT = 120
-
-# Steps that mean the loop did real work a function could repeat. A run that
-# only called one built-in skill is already a fast path and needs no tool.
 WORK_STEPS = {"run_python", "run_shell"}
 _NAME = re.compile(r"^[a-z][a-z0-9_]{2,48}$")
+_REAL_PATH = re.compile(r"[A-Za-z]:[\\/]|~[\\/]|Path\.home|expanduser|USERPROFILE",
+                        re.I)
+_listeners: list = []
+_pending: dict[str, "Proposal"] = {}
 _lock = threading.Lock()
 
 
 @dataclass
-class Forged:
-    name: str
-    description: str
-    phrases: list[str]
-    params: dict                    # name -> {"type", "description"}
-    required: list[str]
-    code: str
-    danger: bool = False
-    created: float = 0.0
-    uses: int = 0
-    fails: int = 0
-    quarantined: bool = False
-    source: str = ""                # the request it was learned from
-    extra: dict = field(default_factory=dict)
+class Proposal:
+    request: str
+    blocks: list[dict] = field(default_factory=list)   # name, area, code, test
+    recipe: dict | None = None      # name, description, phrases, code, example_args
+    reused: list[str] = field(default_factory=list)
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
+    staging: Path | None = None
+    created: float = field(default_factory=time.time)
 
-    @property
-    def folder(self) -> Path:
-        return tools_dir() / self.name
+    def names(self) -> list[str]:
+        return [b["name"] for b in self.blocks]
 
-    def meta(self) -> dict:
-        return {k: getattr(self, k) for k in (
-            "name", "description", "phrases", "params", "required", "danger",
-            "created", "uses", "fails", "quarantined", "source")}
-
-
-def tools_dir() -> Path:
-    return config.data_dir("tools")
-
-
-# ---------------------------------------------------------------- storage
-def load(name: str) -> Forged | None:
-    folder = tools_dir() / name
-    try:
-        meta = json.loads((folder / "tool.json").read_text("utf-8"))
-        code = (folder / "tool.py").read_text("utf-8")
-    except (OSError, json.JSONDecodeError):
-        return None
-    known = {k: meta[k] for k in Forged.__dataclass_fields__ if k in meta
-             and k not in ("code", "extra")}
-    return Forged(code=code, **known)
+    def summary(self) -> str:
+        """The question put to the user, in a sentence or two."""
+        parts = []
+        if self.blocks:
+            parts.append(f"{len(self.blocks)} new building block"
+                         f"{'s' if len(self.blocks) != 1 else ''} "
+                         f"({', '.join(self.names())})")
+        if self.recipe:
+            parts.append(f"a shortcut for this task ({self.recipe['name']})")
+        made = " and ".join(parts)
+        reuse = (f" It reuses {', '.join(self.reused[:4])}."
+                 if self.reused else "")
+        return f"I worked out {made}, tested them, and can keep them for " \
+               f"next time.{reuse} Save them?"
 
 
-def all_forged(include_quarantined: bool = False) -> list[Forged]:
-    out = []
-    for folder in sorted(tools_dir().iterdir()) if tools_dir().exists() else []:
-        if folder.is_dir():
-            tool = load(folder.name)
-            if tool and (include_quarantined or not tool.quarantined):
-                out.append(tool)
-    return out
+# ------------------------------------------------------------- listeners
+def on_proposal(fn) -> None:
+    """The UI asks to be told when a proposal is ready to put to the user."""
+    _listeners.append(fn)
 
 
-def save(tool: Forged) -> None:
+def pending() -> list[Proposal]:
     with _lock:
-        tool.folder.mkdir(parents=True, exist_ok=True)
-        (tool.folder / "tool.py").write_text(tool.code, "utf-8")
-        (tool.folder / "tool.json").write_text(
-            json.dumps(tool.meta(), indent=2), "utf-8")
+        return list(_pending.values())
 
 
-def forget(name: str) -> bool:
-    folder = tools_dir() / name
-    if not folder.exists():
-        return False
-    shutil.rmtree(folder, ignore_errors=True)
-    _reregister()
-    return True
+# -------------------------------------------------------------- proposing
+FORGE_SYSTEM = """You grow a library of small, reusable Python functions
+("blocks") from a task an agent just completed.
 
+Rules for blocks:
+- One job each, general: arguments for every path, name, number or pattern. A
+  block must work for anyone's files, not just this request's.
+- Return plain data (list, dict, number, str) — never a sentence.
+- Standard library first; psutil, send2trash, pypdf, docx, openpyxl, pptx and
+  PIL are available. Put imports inside the function.
+- Never permanently delete: use send2trash. Never overwrite without being told.
+- Do NOT write a block that an existing block already does. Reuse them.
+- Each block has a test: "setup" (Python that creates whatever files it needs
+  inside the folder TMP, which already exists), "call" (an expression calling
+  the block, using only TMP paths), "expect" (a Python boolean expression
+  about `result`). Never mention any real path in a test.
 
-def _bump(tool: Forged, ok: bool) -> None:
-    fresh = load(tool.name) or tool
-    if ok:
-        fresh.uses += 1
-    else:
-        fresh.fails += 1
-        if fresh.fails >= MAX_FAILS and fresh.fails > fresh.uses:
-            fresh.quarantined = True
-    save(fresh)
-    if fresh.quarantined:
-        _reregister()
-
-
-# -------------------------------------------------------------- execution
-def execute(tool: Forged, args: dict, *, approved: bool = False) -> tuple[bool, str]:
-    """Run a forged tool in the sandbox. (ok, output)."""
-    call = {k: v for k, v in args.items() if k in tool.params}
-    script = (f"{tool.code}\n\n"
-              f"if __name__ == '__main__':\n"
-              f"    import json as _json\n"
-              f"    _out = run(**_json.loads({json.dumps(json.dumps(call))}))\n"
-              f"    print('' if _out is None else _out)\n")
-    done = sandbox.run_python(script, timeout=SCRIPT_TIMEOUT, approved=approved)
-    text = (done.output or "").strip()
-    return done.ok and bool(text), text or done.as_observation()
-
-
-def fill_args(tool: Forged, prompt: str) -> dict | None:
-    """The tool's arguments, read out of a request by the fast model."""
-    if not tool.params:
-        return {}
-    from vb import backends
-    spec = "\n".join(f"- {k} ({v.get('type', 'string')}): {v.get('description', '')}"
-                     + (" [required]" if k in tool.required else "")
-                     for k, v in tool.params.items())
-    raw = backends.ask_text(
-        f"Request: {prompt}\n\nTool: {tool.name} — {tool.description}\n"
-        f"Arguments:\n{spec}\n\nReply with only a JSON object of argument "
-        f"values taken from the request. Use full Windows paths. Leave out an "
-        f"optional argument the request does not mention.",
-        system="You extract function arguments. Reply with JSON only.",
-        tier="fast", timeout=40, max_tokens=300)
-    args = _json_object(raw or "")
-    if args is None:
-        return None
-    if any(k not in args or args[k] in ("", None) for k in tool.required):
-        return None
-    return args
-
-
-def answer(tool: Forged, prompt: str, *, approved: bool = False) -> tuple[bool, str]:
-    """The fast path: fill the arguments, run, count the outcome.
-
-    (ok, text). Not ok means the caller should fall back to the full loop.
-    """
-    args = fill_args(tool, prompt)
-    if args is None:
-        return False, "Could not read the arguments for that out of the request."
-    progress.say(f"Using a tool I made earlier: {tool.name}")
-    ok, text = execute(tool, args, approved=approved)
-    _bump(tool, ok)
-    return ok, text
-
-
-# ---------------------------------------------------------------- forging
-FORGE_SYSTEM = """You turn one successful agent run into a reusable Python tool.
-
-Write a single function `run(...)` with keyword arguments for every part of the
-request that would change next time (paths, names, numbers, search terms). It
-must return a short human-readable answer as a string — the same kind of
-answer the run gave. Standard library first; `psutil` is also available.
-Imports go inside the function. No input(), no GUI, no network unless the task
-needed it. Never delete or overwrite files unless that was the task.
+The recipe: the whole task as ONE function that calls blocks by bare name (no
+imports — every block is already in scope) and returns a short human answer.
+Give "phrases": 5-8 ways a user would ask for this task, general, no paths.
+Give "example_args": the arguments for THIS request.
 
 Reply with one JSON object only:
-{"name": "snake_case_verb_noun", "description": "one sentence: what it does",
- "phrases": ["5-8 varied ways a user would ask for this, generalised, no specific paths"],
- "params": {"arg": {"type": "string|integer|number|boolean", "description": "..."}},
- "required": ["arg"],
- "example_args": {"arg": "the value from THIS request"},
- "code": "def run(arg: str) -> str:\\n    ..."}
+{"reuse": ["existing_block", ...],
+ "blocks": [{"name": "snake_case", "area": "files|system|web|automation",
+             "code": "def name(...) -> ...:\\n    \\"\\"\\"One-line summary.\\"\\"\\"\\n    ...",
+             "test": {"setup": "...", "call": "name(...)", "expect": "..."}}],
+ "recipe": {"name": "snake_case_task", "description": "...", "phrases": [...],
+            "code": "def snake_case_task(...) -> str:\\n    ...",
+            "example_args": {...}}}
 
-If the run cannot be generalised into a function (pure conversation, a one-off
-judgement), reply {"skip": "why"}."""
+"blocks" may be empty when existing blocks already cover everything. If the
+task cannot be made reusable (a one-off judgement, pure conversation), reply
+{"skip": "why"}."""
 
 
 def worth_forging(outcome) -> bool:
@@ -207,82 +128,211 @@ def worth_forging(outcome) -> bool:
         return False
     if config.get("learn_skills", "auto") == "off":
         return False
-    tools_used = {s.tool for s in outcome.steps if s.ok}
-    return bool(tools_used & WORK_STEPS) or len(outcome.steps) >= 2
+    used = {s.tool for s in outcome.steps if s.ok}
+    already = used & set(library.load())
+    # A run that was one existing block or recipe has nothing new to teach.
+    if len(outcome.steps) == 1 and already:
+        return False
+    return bool(used & WORK_STEPS) or len(outcome.steps) >= 2
 
 
-def forge(outcome, *, quiet: bool = False) -> tuple[Forged | None, str]:
-    """Try to make a tool from a run. (tool or None, what happened)."""
-    from vb import backends, learning
+def _catalogue(request: str) -> str:
+    """The existing blocks most relevant to the request, as signatures."""
+    blocks = library.load()
+    names: list[str] = []
+    try:
+        from vb import toolindex
+        names = [n for n, _ in toolindex.index().search(request, k=20)
+                 if n in blocks]
+    except Exception:
+        pass
+    names += [n for n in blocks if n not in names]
+    return "\n".join(library.signature(blocks[n]) for n in names[:30])
 
-    if len(all_forged(include_quarantined=True)) >= MAX_TOOLS:
-        return None, "Tool shelf is full."
+
+REPAIRS = 1        # one chance to fix its own work, with the exact error
+
+
+def propose(outcome) -> tuple[Proposal | None, str]:
+    """Ask for blocks and a recipe, then test them. (proposal or None, why).
+
+    When the reply does not parse or a test fails, the model gets the error
+    and its own JSON back once. Generated code fails on small things — a
+    missing import, an off-by-one in the test's expectation — and a single
+    round with the traceback fixes most of them; giving up on the first one
+    threw away work that was nearly right."""
+    from vb import backends
     transcript = outcome.transcript(width=1500, output=800)
-    raw = backends.ask_text(
-        f"Request: {outcome.request}\n\nSteps the agent ran:\n{transcript}\n\n"
-        f"Final answer it gave:\n{outcome.answer[:1200]}",
-        system=FORGE_SYSTEM, tier="work", timeout=120, max_tokens=2500)
+    messages = [{"role": "system", "content": FORGE_SYSTEM},
+                {"role": "user", "content":
+                 f"Request: {outcome.request}\n\nSteps the agent ran:\n{transcript}\n\n"
+                 f"Final answer:\n{outcome.answer[:1200]}\n\n"
+                 f"Existing blocks (reuse these, do not rewrite them):\n"
+                 f"{_catalogue(outcome.request) or '(none yet)'}"}]
+    why = ""
+    for attempt in range(REPAIRS + 1):
+        reply = backends.chat(messages, tier="work", timeout=150, max_tokens=4000)
+        raw = reply.content if reply else ""
+        proposal, why, retry = _build(raw, outcome)
+        if proposal or not retry or attempt == REPAIRS:
+            return proposal, why
+        progress.say("Fixing what the test caught…")
+        messages += [{"role": "assistant", "content": raw or "(no reply)"},
+                     {"role": "user", "content":
+                      f"That did not pass: {why}\nFix it and reply with the "
+                      f"complete corrected JSON object only."}]
+    return None, why
+
+
+def _build(raw: str, outcome) -> tuple[Proposal | None, str, bool]:
+    """Parse, check and test one reply. (proposal, why, worth a repair)."""
     spec = _json_object(raw or "")
     if not spec:
-        return None, "The model did not write a tool."
+        return None, "The reply was not a JSON object.", True
     if spec.get("skip"):
-        return None, f"Not a reusable job: {spec['skip']}"
+        return None, f"Not reusable: {spec['skip']}", False
 
-    name = str(spec.get("name", "")).strip().lower()
-    code = str(spec.get("code", ""))
-    if not _NAME.match(name) or "def run(" not in code:
-        return None, "The tool came back malformed."
+    existing = set(library.load())
+    proposal = Proposal(request=outcome.request,
+                        reused=[n for n in spec.get("reuse") or [] if n in existing])
+    for block in spec.get("blocks") or []:
+        problem = _check_block(block, existing | set(proposal.names()))
+        if problem == "duplicate":
+            continue                      # the existing one serves; not an error
+        if problem:
+            return None, problem, True
+        proposal.blocks.append(block)
+    recipe = spec.get("recipe")
+    if recipe:
+        problem = _check_code(recipe.get("name", ""), recipe.get("code", ""))
+        if problem:
+            return None, f"Recipe: {problem}", True
+        if recipe["name"] in existing:
+            recipe = None                 # this task already has a shortcut
+    proposal.recipe = recipe
+    if not proposal.blocks and not proposal.recipe:
+        return None, "Nothing new: existing blocks already cover it.", False
+
+    _stage(proposal)
+    problem = _test(proposal, outcome)
+    if problem:
+        _discard_staging(proposal)
+        return None, problem, True
+    return proposal, proposal.summary(), False
+
+
+def _check_code(name: str, code: str) -> str:
+    if not _NAME.match(name or ""):
+        return f"bad name {name!r}"
     try:
-        compile(code, f"{name}.py", "exec")
+        tree = ast.parse(code)
     except SyntaxError as exc:
-        return None, f"The tool did not compile: {exc}"
+        return f"{name} does not compile: {exc}"
+    funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+    if len(funcs) != 1 or funcs[0].name != name:
+        return f"{name} must be exactly one function called {name}"
+    if sandbox.classify(code, python=True).blocked:
+        return f"{name} does something that is never allowed"
+    return ""
 
+
+def _check_block(block: dict, taken: set[str]) -> str:
+    name = block.get("name", "")
+    if name in taken:
+        return "duplicate"
+    # The same job under a different name ("count_py_files" vs
+    # "count_python_files_in_folder") — the title-shape rule from learning.py,
+    # which is what actually separated duplicates when body text did not.
+    from vb import learning
     shape = learning._shape(name)
-    for other in all_forged(include_quarantined=True):
-        if other.name == name or learning._shape(other.name) == shape:
-            _widen(other, spec.get("phrases") or [], outcome.request)
-            return None, f"Already have {other.name}."
-
-    verdict = sandbox.classify(code, python=True)
-    if verdict.blocked:
-        return None, f"Refused to keep it: it {verdict.reason}."
-    params = {k: dict(v) if isinstance(v, dict) else {"type": "string"}
-              for k, v in (spec.get("params") or {}).items()}
-    tool = Forged(
-        name=name, description=str(spec.get("description", ""))[:200],
-        phrases=[str(p) for p in (spec.get("phrases") or [])][:10],
-        params=params,
-        required=[r for r in (spec.get("required") or []) if r in params],
-        code=code, danger=verdict.action == "confirm", created=time.time(),
-        source=outcome.request[:300])
-
-    # Run it before keeping it. A tool that does not reproduce the answer the
-    # loop just gave is a wrong tool, and a wrong tool on the fast path is
-    # worse than no tool: it answers instantly and confidently.
-    if not quiet:
-        progress.say(f"Testing a new tool: {name}…")
-    ok, output = execute(tool, dict(spec.get("example_args") or {}),
-                         approved=False)
-    if not ok:
-        return None, f"The tool failed its test run: {output[:200]}"
-    if not _same_answer(outcome.request, outcome.answer, output):
-        return None, "The tool ran but did not match the original answer."
-    save(tool)
-    _reregister()
-    return tool, f"Made a new tool: {name}"
+    if any(learning._shape(t) == shape for t in taken):
+        return "duplicate"
+    problem = _check_code(name, block.get("code", ""))
+    if problem:
+        return problem
+    test = block.get("test") or {}
+    if not test.get("call") or not test.get("expect"):
+        return f"{name} came without a test"
+    if _REAL_PATH.search(" ".join(str(test.get(k, "")) for k in
+                                  ("setup", "call", "expect"))):
+        return f"{name}'s test touches a real path; tests may only use TMP"
+    if block.get("area") not in library.AREAS:
+        block["area"] = "files"
+    return ""
 
 
-def forge_later(outcome) -> None:
-    """Forge in the background, so the answer is never kept waiting for it."""
-    if not worth_forging(outcome):
-        return
+# ----------------------------------------------------------------- testing
+def _stage(proposal: Proposal) -> None:
+    """Write the candidates to a staging folder the library can load from."""
+    folder = library.user_dir() / ".pending" / proposal.id
+    folder.mkdir(parents=True, exist_ok=True)
+    by_area: dict[str, list[str]] = {}
+    for block in proposal.blocks:
+        by_area.setdefault(block["area"], []).append(block["code"].strip())
+    for area, codes in by_area.items():
+        (folder / f"{area}.py").write_text("\n\n\n".join(codes) + "\n", "utf-8")
+    if proposal.recipe:
+        (folder / "recipes.py").write_text(proposal.recipe["code"].strip() + "\n",
+                                           "utf-8")
+    proposal.staging = folder
 
-    def work():
-        try:
-            forge(outcome, quiet=True)
-        except Exception:
-            pass
-    threading.Thread(target=work, daemon=True, name="forge").start()
+
+def _run(code: str, staging: Path, timeout: int = 90) -> tuple[bool, str]:
+    """Run a test script with the staged blocks importable via vblib."""
+    import os
+    os.environ["VB_LIBRARY_PENDING"] = str(staging)
+    try:
+        done = sandbox.run_python(code, timeout=timeout)
+    finally:
+        os.environ.pop("VB_LIBRARY_PENDING", None)
+    return done.ok, (done.output or "").strip()
+
+
+def _test(proposal: Proposal, outcome) -> str:
+    for block in proposal.blocks:
+        progress.say(f"Testing {block['name']}…")
+        t = block["test"]
+        setup = "\n".join("    " + line for line in
+                          (t.get("setup") or "pass").splitlines())
+        script = (
+            "import tempfile, os\n"
+            "from vblib import *\n"
+            "TMP = tempfile.mkdtemp(prefix='vbtest_')\n"
+            "def _setup():\n"
+            "    global TMP\n"
+            f"{setup}\n"
+            "_setup()\n"
+            f"result = {t['call']}\n"
+            f"assert ({t['expect']}), 'unexpected result: ' + repr(result)[:300]\n"
+            "print('PASS')\n")
+        ok, out = _run(script, proposal.staging)
+        if not ok or "PASS" not in out:
+            return f"{block['name']} failed its test: {out[-300:]}"
+        block["test_passed"] = True
+    recipe = proposal.recipe
+    if recipe:
+        source = recipe["code"]
+        risky = sandbox.classify(source, python=True).action != "allow" or any(
+            f"{n}(" in source for n in ("move_files", "recycle_files",
+                                        "copy_files", "make_folder"))
+        if risky:
+            # Re-running a recipe that moves or deletes is not a test, it is
+            # doing it twice. Its blocks were tested; it must at least load.
+            ok, out = _run(f"from vblib import {recipe['name']}\nprint('PASS')",
+                           proposal.staging)
+            if not ok:
+                return f"The recipe does not load: {out[-300:]}"
+        else:
+            progress.say(f"Checking {recipe['name']} gives the same answer…")
+            args = json.dumps(recipe.get("example_args") or {})
+            ok, out = _run(f"import json\nfrom vblib import {recipe['name']}\n"
+                           f"print({recipe['name']}(**json.loads({args!r})))",
+                           proposal.staging, timeout=120)
+            if not ok:
+                return f"The recipe failed on the original request: {out[-300:]}"
+            if not _same_answer(outcome.request, outcome.answer, out):
+                return "The recipe ran but did not match the loop's answer."
+    return ""
 
 
 def _same_answer(request: str, expected: str, got: str) -> bool:
@@ -296,85 +346,159 @@ def _same_answer(request: str, expected: str, got: str) -> bool:
     return bool(verdict) and verdict.strip().upper().startswith("Y")
 
 
-def _widen(tool: Forged, phrases: list[str], request: str) -> None:
-    """A second run of a job we already have a tool for: learn its phrasing."""
-    merged = list(tool.phrases)
-    for p in [*phrases, request]:
-        p = str(p).strip()
-        if p and p not in merged:
-            merged.append(p)
-    if merged != tool.phrases:
-        tool.phrases = merged[:16]
-        save(tool)
+# ------------------------------------------------------- saving or not
+def save(proposal: Proposal) -> str:
+    """Write the proposal into the user's library. Only on the user's yes."""
+    folder = library.user_dir()
+    meta = library.read_meta()
+    for block in proposal.blocks:
+        path = folder / f"{block['area']}.py"
+        _append(path, block["code"])
+        meta[block["name"]] = {"kind": "block", "area": block["area"],
+                               "created": time.time(), "from": proposal.request[:200],
+                               "test": block.get("test")}
+    if proposal.recipe:
+        r = proposal.recipe
+        _append(folder / "recipes.py", r["code"])
+        meta[r["name"]] = {"kind": "recipe", "created": time.time(),
+                           "description": r.get("description", ""),
+                           "phrases": list(dict.fromkeys(
+                               [*(r.get("phrases") or []), proposal.request]))[:12],
+                           "uses": 0, "fails": 0}
+    library.write_meta(meta)
+    _discard_staging(proposal)
+    _refresh()
+    saved = proposal.names() + ([proposal.recipe["name"]] if proposal.recipe else [])
+    return "Saved " + ", ".join(saved) + "."
+
+
+def discard(proposal: Proposal) -> None:
+    _discard_staging(proposal)
+
+
+def _append(path: Path, code: str) -> None:
+    head = "" if path.exists() else (
+        '"""Blocks VirtualBuddy wrote and you chose to keep. Edit or delete '
+        'freely."""\n')
+    existing = path.read_text("utf-8") if path.exists() else head
+    path.write_text(existing.rstrip() + "\n\n\n" + code.strip() + "\n", "utf-8")
+
+
+def _discard_staging(proposal: Proposal) -> None:
+    with _lock:
+        _pending.pop(proposal.id, None)
+    if proposal.staging:
+        shutil.rmtree(proposal.staging, ignore_errors=True)
+
+
+def _refresh() -> None:
+    library.invalidate()
+    from vb import mcp
+    mcp.reload("library")
+
+
+def remove(name: str) -> bool:
+    """Delete one user block or recipe from the shelf."""
+    folder = library.user_dir()
+    for path in folder.glob("*.py"):
+        source = path.read_text("utf-8")
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            continue
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                lines = source.splitlines()
+                del lines[node.lineno - 1 - len(node.decorator_list):node.end_lineno]
+                path.write_text("\n".join(lines).rstrip() + "\n", "utf-8")
+                meta = library.read_meta()
+                meta.pop(name, None)
+                library.write_meta(meta)
+                _refresh()
+                return True
+    return False
+
+
+def record_use(name: str, ok: bool) -> None:
+    """Count a recipe's uses and failures; three failures more than uses and
+    it is moved aside, out of the router's reach."""
+    meta = library.read_meta()
+    entry = meta.get(name)
+    if not entry or entry.get("kind") != "recipe":
+        return
+    entry["uses" if ok else "fails"] = entry.get("uses" if ok else "fails", 0) + 1
+    library.write_meta(meta)
+    if entry.get("fails", 0) >= 3 and entry["fails"] > entry.get("uses", 0):
+        remove(name)
+
+
+# ------------------------------------------------------------ background
+def forge_later(outcome) -> None:
+    """Propose in the background, then hand the proposal to the UI. The
+    answer is never kept waiting for this."""
+    if not worth_forging(outcome):
+        return
+
+    def work():
+        try:
+            proposal, _why = propose(outcome)
+        except Exception:
+            return
+        if not proposal:
+            return
+        with _lock:
+            _pending[proposal.id] = proposal
+        if not _listeners:
+            return                       # nobody to ask: it waits in pending()
+        for fn in list(_listeners):
+            try:
+                fn(proposal)
+            except Exception:
+                pass
+
+    threading.Thread(target=work, daemon=True, name="forge").start()
 
 
 def _json_object(text: str) -> dict | None:
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
-    try:
-        out = json.loads(text)
-        return out if isinstance(out, dict) else None
-    except json.JSONDecodeError:
-        start, end = text.find("{"), text.rfind("}")
-        if start >= 0 and end > start:
-            try:
-                out = json.loads(text[start:end + 1])
-                return out if isinstance(out, dict) else None
-            except json.JSONDecodeError:
-                return None
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", (text or "").strip())
+    for candidate in (text, text[text.find("{"):text.rfind("}") + 1]):
+        try:
+            out = json.loads(candidate)
+            if isinstance(out, dict):
+                return out
+        except json.JSONDecodeError:
+            continue
     return None
 
 
-# ----------------------------------------------------------- registration
-def as_skill(tool: Forged):
-    """The tool as a router skill, so it is found like any built-in one."""
-    from vb.registry import Result, Skill
-
-    # A dangerous tool only reaches here after someone said yes: the panel asks
-    # before running a `danger` skill, and so does the loop.
-    def run(_prompt: str = "", **args):
-        if _prompt and not args:
-            ok, text = answer(tool, _prompt, approved=tool.danger)
-        else:
-            ok, text = execute(tool, args, approved=tool.danger)
-            _bump(tool, ok)
-        return Result(ok=ok, text=text if ok else f"{tool.name} failed.",
-                      detail="" if ok else text[:400])
-
-    return Skill(
-        name=tool.name, description=tool.description,
-        phrases=list(tool.phrases), run=run,
-        slots=lambda text: {"_prompt": text},
-        danger=tool.danger, slow=True, tags=["learned"],
-        schema={"params": tool.params, "required": tool.required})
-
-
-def register_all(registry: dict) -> int:
-    """Put every live forged tool in the skill registry. Returns how many."""
-    for name in [n for n, s in registry.items() if "learned" in s.tags]:
-        registry.pop(name, None)
-    count = 0
-    for tool in all_forged():
-        if tool.name not in registry:
-            registry[tool.name] = as_skill(tool)
-            count += 1
-    return count
-
-
-_listeners: list = []
-
-
-def on_change(fn) -> None:
-    """Called after the shelf changes, so routers can rebuild."""
-    _listeners.append(fn)
-
-
-def _reregister() -> None:
-    from vb import registry, tools
-    register_all(registry._REGISTRY)
-    tools.all_tools(refresh=True)
-    tools._router_cache = None
-    for fn in list(_listeners):
+# ------------------------------------------------------------- migration
+def migrate_old_tools() -> int:
+    """v0.10 saved whole tools to ~/.virtualbuddy/tools/<name>/ without
+    asking. Those become recipes once, keeping their phrasings."""
+    old = config.HOME / "tools"
+    if not old.exists():
+        return 0
+    moved = 0
+    meta = library.read_meta()
+    recipes = library.user_dir() / "recipes.py"
+    for folder in sorted(old.iterdir()):
         try:
-            fn()
-        except Exception:
-            pass
+            info = json.loads((folder / "tool.json").read_text("utf-8"))
+            code = (folder / "tool.py").read_text("utf-8")
+        except (OSError, json.JSONDecodeError):
+            continue
+        name = info.get("name") or folder.name
+        if info.get("quarantined") or name in meta:
+            continue
+        renamed = re.sub(r"^def run\(", f"def {name}(", code, count=1, flags=re.M)
+        if _check_code(name, renamed):
+            continue
+        _append(recipes, renamed)
+        meta[name] = {"kind": "recipe", "created": info.get("created", time.time()),
+                      "description": info.get("description", ""),
+                      "phrases": info.get("phrases") or [], "uses": info.get("uses", 0),
+                      "fails": info.get("fails", 0), "from": info.get("source", "")}
+        moved += 1
+    library.write_meta(meta)
+    shutil.move(str(old), str(config.HOME / "tools.v010-migrated"))
+    return moved
