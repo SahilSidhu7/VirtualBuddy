@@ -28,6 +28,15 @@ def main(argv: list[str] | None = None) -> int:
         print("usage: python -m vb.run_once \"what to do\"")
         return 2
 
+    # A reminder (`remind_me` in vb/library/automation.py) is a notification,
+    # not a task: no model, no loop, no waiting on the API at 9am.
+    if request.lower().startswith("remind:"):
+        from vb.library.system import notify
+        text = request.split(":", 1)[1].strip()
+        notify("Reminder", text)
+        schedule.deliver(request, f"Reminded you: {text}")
+        return 0
+
     traces.set_source("scheduled")
     load_all()
     ready, why = loop.available()

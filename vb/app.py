@@ -29,8 +29,9 @@ class App:
 
         traces.set_source("panel")
         load_all()
-        from vb import forge, mcp
+        from vb import forge, mcp, watcher
         mcp.warm()
+        watcher.start()             # folder rules and page watches
         self.agent = Agent()
 
         self.pet = Pet(self.root, on_click=self.toggle_panel, on_menu=self.menu)
