@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VirtualBuddy — a small assistant that lives on your desktop</title>
-<meta name="description" content="A pixel companion that works on your PC, researches the web with cited sources, and writes itself new tools as you use it. Free, on NVIDIA's free API, no graphics card needed.">
+<meta name="description" content="Press Alt+Shift+Space from any app and ask. A pixel companion that works on your files, your system and your browser, with 75 tested building blocks and more it learns as you use it. Free, no graphics card needed.">
 <meta property="og:title" content="VirtualBuddy">
-<meta property="og:description" content="A small assistant that lives on your desktop. Works on your PC, researches the web, and gets faster at the things you ask for. Free.">
+<meta property="og:description" content="One shortcut from any app. Files, system, browser and automation, and it learns new tricks with your OK. Free.">
 <meta property="og:type" content="website">
 <link rel="icon" href="img/character/duck/idle_0.png">
 <link rel="stylesheet" href="style.css">
@@ -17,7 +17,7 @@
   <div class="shell">
     <span class="brand"><img data-avatar-img src="img/character/duck/idle_0.png" alt="">VirtualBuddy</span>
     <nav>
-      <span class="links" style="display:flex; gap:1.5rem">
+      <span class="links">
         <a href="#demo">Demo</a>
         <a href="#does">What it does</a>
         <a href="#install">Install</a>
@@ -36,14 +36,14 @@
   <div class="shell">
     <div>
       <h1>A small assistant that <em>lives on your desktop</em>.</h1>
-      <p class="lede">It works on your PC, researches the web with cited sources, and answers your questions. And it grows: the first time you ask for something new it works it out, then writes itself a tool, so the next time is instant.</p>
+      <p class="lede">Press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> from any app and ask. It sorts your files, reads your documents, turns the volume down, clicks through websites and reminds you at nine. And when you ask for something new, it works it out, then offers to keep what it learned, so the next time is instant.</p>
       <div class="cta">
         <a class="btn primary" href="https://github.com/SahilSidhu7/VirtualBuddy/releases/latest/download/VirtualBuddy-Setup.exe">Download for Windows</a>
         <a class="btn" href="#demo">Try the router below</a>
       </div>
       <div class="stat-strip">
-        <div class="stat"><b>42</b><span>skills, and it makes more</span></div>
-        <div class="stat"><b>0.7s</b><span>the second time you ask</span></div>
+        <div class="stat"><b>75</b><span>tested blocks, and it learns more</span></div>
+        <div class="stat"><b>1 hotkey</b><span>from any app on your PC</span></div>
         <div class="stat"><b>$0</b><span>free NVIDIA key, no GPU</span></div>
       </div>
     </div>
@@ -56,16 +56,8 @@
 
 <div class="strip">
   <div class="track">
-    <span>research a topic</span><span>find my tax pdf</span><span>what's eating my disk space</span>
-    <span>read this link</span><span>add a line to notes.txt</span><span>what's using my cpu</span>
-    <span>remind me to call the dentist</span><span>what did i work on today</span>
-    <span>open chrome</span><span>what's in my downloads</span><span>index my pc</span>
-    <span>check my battery</span><span>make a tool that renames my photos</span>
-    <span>research a topic</span><span>find my tax pdf</span><span>what's eating my disk space</span>
-    <span>read this link</span><span>add a line to notes.txt</span><span>what's using my cpu</span>
-    <span>remind me to call the dentist</span><span>what did i work on today</span>
-    <span>open chrome</span><span>what's in my downloads</span><span>index my pc</span>
-    <span>check my battery</span><span>make a tool that renames my photos</span>
+    <span>organise my downloads by type</span><span>set my volume to 30</span><span>merge these pdfs</span><span>remind me every weekday at 9</span><span>find duplicate photos</span><span>what does this pdf say</span><span>turn on dark mode</span><span>click the next page</span><span>tell me when it's back in stock</span><span>research a topic</span><span>what's using my cpu</span><span>back up my documents</span>
+    <span>organise my downloads by type</span><span>set my volume to 30</span><span>merge these pdfs</span><span>remind me every weekday at 9</span><span>find duplicate photos</span><span>what does this pdf say</span><span>turn on dark mode</span><span>click the next page</span><span>tell me when it's back in stock</span><span>research a topic</span><span>what's using my cpu</span><span>back up my documents</span>
   </div>
 </div>
 
@@ -79,9 +71,9 @@
           <button>research the best budget monitors</button>
           <button>where did i put my resume</button>
           <button>what's eating my disk space</button>
-          <button>why is my pc slow</button>
-          <button>remind me to call the dentist tomorrow</button>
-          <button>add a line to notes.txt saying call mum</button>
+          <button>organise my downloads by type</button>
+          <button>set my volume to 30</button>
+          <button>remind me every weekday at 9 to stand up</button>
           <button>make a tool that counts lines of code</button>
         </div>
         <p class="faint" style="margin-top:1.4rem; font-size:.86rem">Results are samples. The matching is the real thing.</p>
@@ -110,50 +102,68 @@
 
 <section id="does">
   <div class="shell">
-    <h2 class="reveal">Five things it is actually good at.</h2>
+    <h2 class="reveal">Four areas, and it grows.</h2>
     <div class="bento">
       <div class="cell wide lit reveal">
-        <h3>It reads the web for you</h3>
-        <p>It turns a topic into several searches, reads up to six pages at once, and writes an answer where every claim carries a numbered citation you can check. Plain HTTP first because it is fast, and a real Chromium only when a page is JavaScript-only or wants clicking.</p>
+        <h3>Files and documents</h3>
+        <p>Reads PDFs, Word, Excel and PowerPoint, and searches inside them. Finds duplicates, sorts a folder by type (showing you the plan first, with undo), renames in bulk, converts images, merges PDFs, zips and backs up. Deleting goes to the Recycle Bin, and nothing is ever overwritten.</p>
         <ul>
-          <li>research the best budget monitors</li>
-          <li>summarise this link</li>
-          <li>get all the links from that page</li>
+          <li>organise my downloads by type</li>
+          <li>which documents mention the lease</li>
+          <li>make one pdf from these scans</li>
         </ul>
       </div>
       <div class="cell narrow reveal">
-        <div class="big">2.7s</div>
-        <p style="margin-top:.7rem">to walk 48,787 files into a graph of folders and files. Ask it anything about your own machine afterwards.</p>
+        <div class="big">75</div>
+        <p style="margin-top:.7rem">building blocks, each with its own test that runs before every release. <a href="https://github.com/SahilSidhu7/VirtualBuddy/blob/main/TASKS.md" class="accent">See the list</a>.</p>
+      </div>
+      <div class="cell half reveal">
+        <h3>Your system</h3>
+        <p>Volume, brightness, dark mode, Wi-Fi, open windows, the clipboard, what starts with Windows, installing apps, and locking or restarting. Anything that is hard to undo asks first.</p>
+        <ul>
+          <li>set my volume to 30</li>
+          <li>stop discord starting with windows</li>
+          <li>install vlc</li>
+        </ul>
+      </div>
+      <div class="cell half reveal">
+        <h3>Your browser</h3>
+        <p>It drives your own Brave, Chrome or Edge, in a profile of its own: opens, reads, clicks, types, fills forms, takes screenshots. It researches with a citation on every claim. It never types a password and never presses Buy.</p>
+        <ul>
+          <li>open brave and search for flights</li>
+          <li>click next and read the page</li>
+          <li>research the best budget monitors</li>
+        </ul>
       </div>
       <div class="cell wide reveal">
-        <h3>It grows as you use it</h3>
-        <p>Ask for something it has no skill for and it works it out the long way, writing and running code as it goes. Then it turns that work into a tool of its own, runs the tool on the same question, and keeps it only if it gives the same answer. Next time, a request like that skips straight to the tool. A tool that keeps failing is retired.</p>
+        <h3>It learns, and asks before it keeps anything</h3>
+        <p>Ask for something it has no block for, and it writes the code and gets it done. Then it pulls out the reusable parts as small building blocks, tests them, and asks: <em>"Save them for next time?"</em> Only a yes keeps them. New blocks reuse old ones, so it gets more capable without rewriting what it already knows.</p>
         <ul>
-          <li>make a tool that counts lines of code in a folder</li>
+          <li>find duplicate photos in my pictures</li>
           <li>what tools have you made</li>
-          <li>forget the tool count_python_lines</li>
+          <li>forget the tool find_duplicates</li>
         </ul>
       </div>
       <div class="cell narrow reveal">
-        <div class="big">11.6s → 0.7s</div>
-        <p style="margin-top:.7rem">the same kind of question, the first time and the second. Measured on a request it had never seen before.</p>
+        <div class="big">26.9s → 2.9s</div>
+        <p style="margin-top:.7rem">the same job on another folder, before and after saving what it learned.</p>
+      </div>
+      <div class="cell half reveal">
+        <h3>Automation</h3>
+        <p>Reminders at a time or every weekday, scheduled jobs that run even with the app closed, folder rules, alerts when a page changes, and a daily briefing.</p>
+        <ul>
+          <li>remind me every weekday at 9 to stand up</li>
+          <li>move pdfs from downloads to documents automatically</li>
+          <li>tell me when this page says in stock</li>
+        </ul>
       </div>
       <div class="cell half reveal">
         <h3>It knows your PC</h3>
-        <p>Where that file went, what is eating your disk, what you touched today, what is in a folder without opening it.</p>
+        <p>Where that file went, what is eating your disk, what you touched today, what is using the CPU, and how the graphics card is doing.</p>
         <ul>
           <li>where did i put my resume</li>
           <li>what's eating my disk space</li>
-          <li>what did i work on today</li>
-        </ul>
-      </div>
-      <div class="cell half reveal">
-        <h3>It writes and runs things</h3>
-        <p>Create folders, write and edit files, close a program that is hogging the CPU, keep your to-do list. It never touches Windows or Program Files, never overwrites without being asked, and deleting goes to the Recycle Bin.</p>
-        <ul>
-          <li>add a line to notes.txt saying call mum</li>
-          <li>kill chrome</li>
-          <li>remind me to call the dentist tomorrow</li>
+          <li>why is my pc slow</li>
         </ul>
       </div>
     </div>
@@ -165,22 +175,22 @@
     <h2 class="reveal">How a request runs.</h2>
     <div class="steps reveal">
       <div class="step">
-        <span class="k">you type it</span>
+        <span class="k">Alt+Shift+Space, from any app</span>
         <b>Ask</b>
-        <p>Type it in the panel, however you would say it out loud. Voice is coming, once it can be set up in one click and answer back.</p>
+        <p>The bar opens in the middle of your screen with the cursor already in it. Type it however you would say it. Esc puts you straight back where you were.</p>
       </div>
       <div class="step">
-        <span class="k">under a millisecond</span>
+        <span class="k">the right five out of 140</span>
         <b>Match</b>
-        <p>Hashed word and character n-grams score your sentence against every skill. No model to download, no embedding server, no wait.</p>
+        <p>Every tool is scored against your sentence, by its wording and by its meaning, and only the best few are handed to the model. That is 63% fewer tokens than showing it everything, and fewer wrong turns.</p>
       </div>
       <div class="step">
-        <span class="k">your call, and you can watch it</span>
+        <span class="k">you see every step</span>
         <b>Run</b>
-        <p>Manual mode shows the match and its confidence first; auto mode just runs it. Either way you see each step as it happens, and a clock, so nothing ever looks stuck. Anything irreversible asks first.</p>
+        <p>Each step shows as it happens, with a clock, so nothing ever looks stuck. Anything irreversible asks first, and passwords and payments are always yours.</p>
       </div>
     </div>
-    <p class="dim reveal" style="margin-top:2rem">The brain is <a href="https://build.nvidia.com" class="accent">NVIDIA's free API</a>: paste a free key on first run and it uses a 550B model, no graphics card needed. And it grows. Ask for something new and it works it out the long way, then writes itself a tool, tests it against the answer it just gave, and keeps it. Next time a request like that is one quick step: 11.6 seconds the first time, 0.7 after.</p>
+    <p class="dim reveal" style="margin-top:2rem">The brain is <a href="https://build.nvidia.com" class="accent">NVIDIA's free API</a>: paste a free key on first run and it uses a 550B model, no graphics card needed. And it grows: something new gets worked out, tested and offered to you as reusable blocks, and a yes keeps them for next time.</p>
 
     <div class="steps reveal" style="margin-top:1.6rem">
       <div class="step">
@@ -225,6 +235,7 @@
       <div>
         <div class="note reveal"><b>It shows its work.</b> Reading four sources takes a few seconds, so it tells you which one it is on and how long it has been going. No spinner that could mean anything.</div>
         <div class="note reveal"><b>The browser tier is lazy.</b> Chromium is only downloaded the first time a page genuinely needs it, so a plain install stays small.</div>
+        <div class="note reveal"><b>Its tools work elsewhere too.</b> Everything it can do runs as MCP servers, so Claude Desktop or Cursor can use them: point either at <code class="mono">VirtualBuddy.exe --mcp files</code> (or <code class="mono">system</code>, <code class="mono">web</code>, <code class="mono">automation</code>, <code class="mono">library</code>).</div>
         <div class="note reveal"><b>Your data stays put.</b> The file index, your settings, your to-do list and the tools it writes for itself live in <code class="mono">~/.virtualbuddy</code>, in formats you can open yourself. Uninstalling leaves them alone.</div>
         <div class="note reveal"><b>What goes to NVIDIA.</b> Your questions, and what the buddy needs to answer them, are sent to NVIDIA's API. Your files are read and run on your own PC, and a screenshot is only sent when you ask it to look at your screen.</div>
         <div class="note reveal"><b>Starts with Windows, if you want.</b> Tick the box during setup, or turn it on and off any time by right clicking your buddy. It is a shortcut in your Startup folder, nothing hidden in the registry.</div>

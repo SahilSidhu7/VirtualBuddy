@@ -214,7 +214,24 @@
                 "create a skill that checks my battery", "learn how to find duplicate files",
                 "teach yourself to summarise my downloads"],
       triggers: [/\b(make|build|create|write)\b.*\b(tool|skill)\b/, /\b(learn how to|teach yourself)\b/],
-      out: () => `Worked it out the long way first (11.6s)...\n\nNew tool: count_python_lines(directory)\nTested on your question: same answer as the long way.\nNext time this is one quick step.` },
+      out: () => `Worked it out the long way first (26.9s)...\n\nI wrote 1 new building block (find_duplicate_files) and a shortcut for this task,\ntested them, and can keep them for next time. Save them?\n\n   [Save]   [Not now]` },
+
+    { name: "organize_by_type", args: "folder",
+      phrases: ["organise my downloads by type", "sort this folder into subfolders",
+                "tidy up my desktop by file type", "clean up my downloads folder"],
+      triggers: [/\b(organi[sz]e|sort|tidy)\b.*\b(folder|downloads|desktop|type)\b/],
+      out: () => `Plan for Downloads (nothing moved yet, this asks first):\n\nImages (14):     IMG_2041.jpg, screenshot.png, …\nDocuments (9):   lease.pdf, notes.docx, …\nInstallers (6):  setup.exe, …\nArchives (3):    photos.zip, …\n\nRun it, and "undo that" puts everything back.` },
+
+    { name: "set_volume", args: "percent",
+      phrases: ["set volume to 30", "turn the volume down", "make it louder", "set my volume to 30"],
+      triggers: [/\bvolume\b/, /\b(louder|quieter)\b/],
+      out: () => `Volume: 30` },
+
+    { name: "remind_me", args: "text, at",
+      phrases: ["remind me at 5pm to call mum", "remind me every weekday at 9 to stand up",
+                "remind me every day at 8 to take my pills"],
+      triggers: [/\bremind me\b.*\b(at \d|every|daily|weekdays?)/],
+      out: () => `Reminder set: "stand up", weekdays at 09:00.\nIt runs from Windows Task Scheduler, so it works even with me closed.` },
 
     { name: "list_learned_tools", args: "",
       phrases: ["what tools have you made", "list your learned tools", "show your tools",

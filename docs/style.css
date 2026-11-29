@@ -66,6 +66,9 @@ header .shell { display: flex; align-items: center; gap: 1.4rem; }
 .brand { display: flex; align-items: center; gap: .6rem; font-weight: 700; letter-spacing: -0.01em; }
 .brand img { width: 30px; height: 30px; image-rendering: pixelated; }
 nav { margin-left: auto; display: flex; align-items: center; gap: 1.5rem; }
+/* In the stylesheet, not inline: an inline display:flex outranked the
+   phone rule that hides these, and pushed the buddy picker off-screen. */
+nav .links { display: flex; gap: 1.5rem; }
 nav a { color: var(--text-dim); text-decoration: none; font-size: .95rem; white-space: nowrap; }
 nav a:hover { color: var(--text); }
 
@@ -102,6 +105,12 @@ nav a:hover { color: var(--text); }
   align-items: center;
 }
 .hero p.lede { font-size: 1.16rem; color: var(--text-dim); margin-top: 1.3rem; max-width: 46ch; }
+kbd {
+  font-family: var(--mono); font-size: .82em; color: var(--text);
+  background: var(--surface-hi); border: 1px solid var(--line);
+  border-bottom-width: 2px; border-radius: 5px; padding: .05em .42em;
+  white-space: nowrap;
+}
 .hero .cta { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: 2rem; }
 .hero h1 em { font-style: normal; color: var(--accent); }
 
