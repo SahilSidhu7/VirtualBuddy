@@ -11,6 +11,7 @@ CONFIG_PATH = HOME / "config.json"
 
 DEFAULTS = {
     "mode": "manual",          # manual = confirm the match, auto = just run it
+    "hotkey": "alt+shift+space",   # opens the command bar from any app
     "avatar": "duck",          # duck | elf | crab
     "voice_input": False,      # vosk wake-word listening
     "speak": False,            # read replies aloud

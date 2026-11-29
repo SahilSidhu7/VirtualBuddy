@@ -36,6 +36,32 @@ class App:
                            on_avatar=self.change_avatar, on_close=self.hide_panel)
         self.panel.withdraw()
         self.visible = False
+        self._return_to = 0         # the window the hotkey was pressed over
+        from vb import hotkey
+        combo = config.get("hotkey") or "alt+shift+space"
+        ok, self.hotkey_note = hotkey.start(
+            combo, lambda: self.root.after(0, self.toggle_bar))
+        if not ok:
+            self.root.after(1500, lambda: self._say_hotkey_problem())
+
+    # -- command bar -----------------------------------------------------
+    def toggle_bar(self):
+        """The hotkey: show the panel centred and focused over any app, or
+        hide it again and give focus back to where the user was."""
+        from vb import hotkey
+        if self.visible:
+            self.hide_panel()
+            return
+        self._return_to = hotkey.foreground()
+        self.panel.show_centered()
+        self.panel.refresh_footer()
+        self.visible = True
+
+    def _say_hotkey_problem(self):
+        self.panel.show_at(*self.pet.anchor())
+        self.visible = True
+        self.panel.show_result(_note("The command bar shortcut is not working.",
+                                     self.hotkey_note))
 
     # -- panel -----------------------------------------------------------
     def toggle_panel(self):
@@ -47,8 +73,12 @@ class App:
             self.visible = True
 
     def hide_panel(self):
+        from vb import hotkey
         self.panel.hide()
         self.visible = False
+        if self._return_to:
+            hotkey.restore(self._return_to)
+            self._return_to = 0
 
     def change_avatar(self, avatar: str):
         self.pet.set_avatar(avatar)
@@ -60,6 +90,8 @@ class App:
                     activebackground=t.accent, activeforeground=t.base,
                     bd=0, font=(t.font, 9))
         m.add_command(label="Open panel", command=self.toggle_panel)
+        combo = (config.get("hotkey") or "alt+shift+space").title()
+        m.add_command(label=f"Command bar ({combo})", command=self.toggle_bar)
         mode = config.get("mode")
         m.add_command(label=f"Mode: {mode}  (switch)",
                       command=self.panel._toggle_mode)
@@ -91,6 +123,8 @@ class App:
 
     # -- lifecycle -------------------------------------------------------
     def quit(self):
+        from vb import hotkey
+        hotkey.stop()
         self.root.quit()
         self.root.destroy()
 

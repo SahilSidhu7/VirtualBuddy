@@ -30,7 +30,7 @@ a = Analysis(
         "vb.skills.filework", "vb.skills.forging", "vb.skills.pcgraph", "vb.skills.procs",
         "vb.skills.seeing", "vb.skills.todo", "vb.skills.websearch",
         "vb.skills.work", "vb.projects", "vb.embed",
-        "vb.planner", "vb.progress", "vb.ui.splash",
+        "vb.planner", "vb.progress", "vb.ui.splash", "vb.hotkey",
         # Reached only through function-level imports, and cheap insurance
         # against the analyser missing one: an absent module here is another
         # silent loss of a whole feature rather than a build error.

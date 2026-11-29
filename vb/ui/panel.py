@@ -49,6 +49,8 @@ class Panel(tk.Toplevel):
         self._started: float | None = None
         self._clock_job = None
         self._steps: list[str] = []
+        self._history: list[str] = []
+        self._history_at = 0
 
         self.overrideredirect(True)
         self.attributes("-topmost", True)
@@ -96,6 +98,8 @@ class Panel(tk.Toplevel):
         # Enter asks; Enter again on a waiting proposal runs it, so the whole
         # manual-mode loop is keyboard-only.
         self.entry.bind("<Return>", self._on_return)
+        self.entry.bind("<Up>", lambda _e: self._recall(-1))
+        self.entry.bind("<Down>", lambda _e: self._recall(1))
         self.send_btn = Button(self.well, "Ask", self.submit, t, primary=True,
                                width=58, height=26, size=9)
         self.send_btn.pack(side="right", padx=6, pady=6)
@@ -416,10 +420,24 @@ class Panel(tk.Toplevel):
         else:
             self.submit()
 
+    def _recall(self, step: int):
+        """Up and Down walk back through what was asked this session."""
+        if not self._history:
+            return "break"
+        self._history_at = max(0, min(len(self._history),
+                                      self._history_at + step))
+        self.entry.delete(0, "end")
+        if self._history_at < len(self._history):
+            self.entry.insert(0, self._history[self._history_at])
+        return "break"
+
     def submit(self):
         prompt = self.entry.get().strip()
         if not prompt or self._busy:
             return
+        if not self._history or self._history[-1] != prompt:
+            self._history.append(prompt)
+        self._history_at = len(self._history)
         self.entry.delete(0, "end")
         self._hide_proposal()
         self.on_state("thinking")
@@ -649,6 +667,22 @@ class Panel(tk.Toplevel):
         self.deiconify()
         self.lift()
         self.entry.focus_force()
+
+    def show_centered(self):
+        """The command bar: the same panel, top-centre of the screen the
+        mouse is on, with the keyboard — from any app, via the hotkey."""
+        from vb import hotkey
+        self.update_idletasks()
+        area = hotkey.work_area() or (0, 0, self.winfo_screenwidth(),
+                                      self.winfo_screenheight())
+        left, top, right, bottom = area
+        x = left + (right - left - W) // 2
+        y = top + int((bottom - top) * 0.18)
+        self.geometry(f"{W}x{H}{x:+d}{y:+d}")
+        self.deiconify()
+        hotkey.focus(self)
+        self.entry.focus_force()
+        self.entry.select_range(0, "end")
 
     def hide(self):
         self.withdraw()
