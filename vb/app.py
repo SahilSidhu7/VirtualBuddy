@@ -29,6 +29,8 @@ class App:
 
         traces.set_source("panel")
         load_all()
+        from vb import mcp
+        mcp.warm()
         self.agent = Agent()
 
         self.pet = Pet(self.root, on_click=self.toggle_panel, on_menu=self.menu)

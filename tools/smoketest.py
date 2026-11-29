@@ -63,8 +63,46 @@ def main(argv: list[str]) -> int:
         print(f"FAILED running a script through the exe: {problem}")
         return 1
 
+    # The capabilities live in MCP servers the exe serves itself. A server
+    # module missing from hiddenimports shows up here as a server with no
+    # tools, not as a build error.
+    problem = _check_servers(exe)
+    if problem:
+        print(f"FAILED serving the built-in MCP servers: {problem}")
+        return 1
+
     print(f"smoke test passed: {exe}" + (f" ({got} skills)" if got else ""))
     return 0
+
+
+def _check_servers(exe: Path) -> str:
+    import json
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from vb.servers import SERVERS
+    hello = (json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                         "params": {}}) + "\n" +
+             json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}) + "\n")
+    counts = []
+    for name in SERVERS:
+        try:
+            done = subprocess.run([str(exe), "--mcp", name], input=hello,
+                                  capture_output=True, text=True, timeout=60,
+                                  encoding="utf-8")
+        except subprocess.TimeoutExpired:
+            return f"{name} timed out"
+        tools = []
+        for line in done.stdout.splitlines():
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if msg.get("id") == 2:
+                tools = (msg.get("result") or {}).get("tools") or []
+        if not tools:
+            return f"{name} listed no tools ({(done.stderr or '').strip()[-200:]})"
+        counts.append(f"{name} {len(tools)}")
+    print("servers   " + ", ".join(counts))
+    return ""
 
 
 def _check_scripts(exe: Path) -> str:

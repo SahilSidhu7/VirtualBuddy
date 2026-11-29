@@ -25,11 +25,13 @@ a = Analysis(
     # MODULES and missed here, which would have shipped a build with no
     # calendar, no browser control and no eyes.
     hiddenimports=[
-        "vb.skills.agenda", "vb.skills.apps", "vb.skills.browsing",
-        "vb.skills.claudework", "vb.claudecode",
-        "vb.skills.filework", "vb.skills.forging", "vb.skills.pcgraph", "vb.skills.procs",
-        "vb.skills.seeing", "vb.skills.todo", "vb.skills.websearch",
-        "vb.skills.work", "vb.projects", "vb.embed",
+        "vb.skills.claudework", "vb.claudecode", "vb.skills.forging",
+        "vb.skills.seeing", "vb.skills.work",
+        # The MCP servers, started as `VirtualBuddy.exe --mcp <name>`.
+        "vb.mcpserver", "vb.servers", "vb.servers.__main__",
+        "vb.servers.agenda", "vb.servers.apps", "vb.servers.browsing",
+        "vb.servers.filework", "vb.servers.pcgraph", "vb.servers.procs",
+        "vb.servers.todo", "vb.servers.websearch", "vb.projects", "vb.embed",
         "vb.planner", "vb.progress", "vb.ui.splash", "vb.hotkey",
         # Reached only through function-level imports, and cheap insurance
         # against the analyser missing one: an absent module here is another

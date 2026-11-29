@@ -33,15 +33,18 @@ import os
 import queue
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from vb import config
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 START_TIMEOUT = 25
 CALL_TIMEOUT = 60
+SLOW_TIMEOUT = 600          # research runs, full disk scans
 PROTOCOL = "2024-11-05"
 
 
@@ -65,6 +68,9 @@ class Server:
     name: str
     command: list[str]
     env: dict = field(default_factory=dict)
+    cwd: str | None = None
+    builtin: bool = False         # one of VirtualBuddy's own servers
+    _restarts: int = 0
     proc: subprocess.Popen | None = None
     tools: list[dict] = field(default_factory=list)
     error: str = ""
@@ -135,6 +141,9 @@ class Server:
                 message = json.loads(line)
             except json.JSONDecodeError:
                 continue                      # servers print to stdout too
+            if "id" not in message:
+                _notification(message)
+                continue
             if message.get("id") == want_id:
                 if "error" in message:
                     self.error = str(message["error"])[:200]
@@ -145,7 +154,12 @@ class Server:
     def start(self) -> bool:
         if self.proc and self.proc.poll() is None:
             return True
-        if self._dead:
+        if self.proc and self._restarts < 1:
+            # It was running and has died (a crash inside one tool). One
+            # restart is worth it; a server that keeps dying is not.
+            self._restarts += 1
+            self.proc = None
+        elif self._dead:
             # It failed once. Retrying on every tool listing turns one bad
             # config line into a stall on every request the user makes.
             return False
@@ -155,7 +169,9 @@ class Server:
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, text=True, bufsize=1,
                 encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
-                env={**os.environ, **{k: str(v) for k, v in self.env.items()}})
+                cwd=self.cwd,
+                env={**os.environ, "PYTHONIOENCODING": "utf-8",
+                     **{k: str(v) for k, v in self.env.items()}})
         except (OSError, ValueError) as exc:
             self.error = f"{self.name} would not start: {exc}"
             self._dead = True
@@ -168,7 +184,7 @@ class Server:
         hello = self._send("initialize", {
             "protocolVersion": PROTOCOL,
             "capabilities": {},
-            "clientInfo": {"name": "VirtualBuddy", "version": "0.8"},
+            "clientInfo": {"name": "VirtualBuddy", "version": _version()},
         }, timeout=START_TIMEOUT)
         if hello is None:
             self.stop()
@@ -199,13 +215,25 @@ class Server:
         self.proc = None
 
     def call(self, tool: str, args: dict) -> tuple[bool, str]:
-        with self._lock:
-            if not self.start():
-                return False, self.error or f"{self.name} is not available."
-            result = self._send("tools/call", {"name": tool, "arguments": args})
+        result = self.call_raw(tool, args)
         if result is None:
             return False, self.error or f"{self.name} did not answer."
         return True, _flatten(result)
+
+    def call_raw(self, tool: str, args: dict, *, timeout: float = CALL_TIMEOUT,
+                 wait: bool = True) -> dict | None:
+        """The whole `tools/call` result, or None. `wait=False` gives up at
+        once if another call is running on this server, rather than queueing
+        behind a forty second research run."""
+        if not self._lock.acquire(blocking=wait):
+            return None
+        try:
+            if not self.start():
+                return None
+            return self._send("tools/call", {"name": tool, "arguments": args},
+                              timeout=timeout)
+        finally:
+            self._lock.release()
 
 
 def _flatten(result: dict) -> str:
@@ -227,8 +255,45 @@ def _flatten(result: dict) -> str:
     return text or "(the tool returned nothing)"
 
 
+def _notification(message: dict) -> None:
+    """A server's progress line, shown in the panel while its call runs.
+
+    `_read` runs on the thread that made the call, so `progress.say` reaches
+    whichever panel or terminal started the request."""
+    params = message.get("params") or {}
+    if message.get("method") == "notifications/message" \
+            and params.get("logger") == "progress":
+        from vb import progress
+        progress.say(str(params.get("data", "")))
+
+
+def _version() -> str:
+    from vb import __version__
+    return __version__
+
+
 # ------------------------------------------------------------------ registry
 _servers: dict[str, Server] = {}
+
+
+def _builtin_command(name: str) -> tuple[list[str], str | None]:
+    """How to launch one of our own servers: the app itself in the packaged
+    build (there is no python.exe), `python -m vb.servers` from a checkout."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--mcp", name], None
+    root = str(Path(__file__).resolve().parents[1])
+    return [sys.executable, "-m", "vb.servers", name], root
+
+
+def builtin() -> dict[str, Server]:
+    """VirtualBuddy's own servers. Always present, never in the config."""
+    from vb.servers import SERVERS
+    for name in SERVERS:
+        if name not in _servers:
+            command, cwd = _builtin_command(name)
+            _servers[name] = Server(name=name, command=command, cwd=cwd,
+                                    builtin=True)
+    return {n: s for n, s in _servers.items() if s.builtin}
 
 
 def configured() -> dict[str, Server]:
@@ -236,8 +301,10 @@ def configured() -> dict[str, Server]:
     raw = config.get("mcp_servers") or {}
     if not isinstance(raw, dict):
         return {}
+    from vb.servers import SERVERS
     for name, spec in raw.items():
-        if name in _servers or not isinstance(spec, dict):
+        # A user server with our name would shadow one of ours.
+        if name in _servers or name in SERVERS or not isinstance(spec, dict):
             continue
         command = spec.get("command")
         if isinstance(command, str):
@@ -257,11 +324,13 @@ def configured() -> dict[str, Server]:
         _servers[name] = Server(name=name,
                                 command=[*command, *(str(a) for a in args)],
                                 env=dict(spec.get("env") or {}))
-    return _servers
+    return {n: s for n, s in _servers.items() if not s.builtin}
 
 
 def discover() -> list[tuple[Server, dict]]:
-    """Every tool every configured server offers. Starts them to ask."""
+    """Every tool the user's configured servers offer. Starts them to ask.
+
+    Our own servers are not here: they become skills (`builtin_skills`)."""
     found = []
     for server in configured().values():
         if not server.start():
@@ -271,13 +340,127 @@ def discover() -> list[tuple[Server, dict]]:
     return found
 
 
+# ------------------------------------------------- our servers as skills
+def _cache_path() -> Path:
+    return config.data_dir() / "mcp_tools.json"
+
+
+def _fingerprint(name: str) -> str:
+    """Changes whenever the server's code could have: the app version, plus
+    the modules' modification times when running from a checkout."""
+    from vb.servers import SERVERS
+    parts = [_version()]
+    if not getattr(sys, "frozen", False):
+        import importlib.util
+        for module in SERVERS.get(name, []):
+            spec = importlib.util.find_spec(module)
+            if spec and spec.origin:
+                parts.append(str(int(os.path.getmtime(spec.origin))))
+    return "-".join(parts)
+
+
+def builtin_tools(name: str) -> list[dict]:
+    """A built-in server's tool list, from the cache when it is current.
+
+    The router needs every tool's phrases the moment the app opens, and
+    starting four processes to ask would put that on the startup path. The
+    list only changes when the code does, so it is asked once and kept."""
+    try:
+        cache = json.loads(_cache_path().read_text("utf-8"))
+    except (OSError, json.JSONDecodeError):
+        cache = {}
+    entry = cache.get(name) or {}
+    if entry.get("fingerprint") == _fingerprint(name) and entry.get("tools"):
+        return entry["tools"]
+    server = builtin()[name]
+    with server._lock:
+        started = server.start()
+    if not started:
+        return entry.get("tools") or []
+    try:
+        cache = json.loads(_cache_path().read_text("utf-8"))
+    except (OSError, json.JSONDecodeError):
+        cache = {}
+    cache[name] = {"fingerprint": _fingerprint(name), "tools": server.tools}
+    try:
+        _cache_path().write_text(json.dumps(cache), "utf-8")
+    except OSError:
+        pass
+    return server.tools
+
+
+def _skill_for(server: Server, schema: dict):
+    from vb.registry import Result, Skill
+    meta = (schema.get("_meta") or {}).get("vb") or {}
+    tool = schema["name"]
+    slow = bool(meta.get("slow"))
+
+    def run(**kwargs):
+        result = server.call_raw(tool, kwargs,
+                                 timeout=SLOW_TIMEOUT if slow else CALL_TIMEOUT)
+        if result is None:
+            return Result.fail(f"{tool} did not answer.", server.error or "")
+        info = (result.get("_meta") or {}).get("vb") or {}
+        text = "\n".join(b.get("text", "") for b in result.get("content") or []
+                         if isinstance(b, dict) and b.get("type") == "text")
+        return Result(ok=not result.get("isError"), text=text,
+                      detail=info.get("detail") or "")
+
+    def slots(text):
+        result = server.call_raw(tool, {"_prompt": text, "_preview": True},
+                                 timeout=10, wait=False)
+        args = ((result or {}).get("_meta") or {}).get("vb", {}).get("args")
+        return args if isinstance(args, dict) else {"_prompt": text}
+
+    params = schema.get("inputSchema") or {}
+    return Skill(
+        name=tool, description=schema.get("description", ""),
+        phrases=list(meta.get("phrases") or []), run=run, slots=slots,
+        danger=bool(meta.get("danger")), slow=slow,
+        tags=list(meta.get("tags") or []) + ["mcp", server.name],
+        triggers=list(meta.get("triggers") or []),
+        requires=list(meta.get("requires") or []),
+        broad=bool(meta.get("broad")),
+        schema={"params": params.get("properties") or {},
+                "required": list(params.get("required") or [])})
+
+
+def builtin_skills() -> list:
+    """Every tool of every built-in server, as a skill in the core's registry.
+
+    The router, the auto/confirm logic and danger approval keep working as if
+    the skill were in-process; only `run` crosses to the server. Argument
+    parsing stays in the server: the skill's own slot extraction runs there on
+    the request text (`_prompt`), and `_preview` returns what it extracted so
+    the panel can show "find_file(query='resume')" before running it."""
+    from concurrent.futures import ThreadPoolExecutor
+    servers = builtin()
+    with ThreadPoolExecutor(max_workers=max(1, len(servers))) as pool:
+        listed = dict(zip(servers, pool.map(builtin_tools, servers)))
+    return [_skill_for(server, schema)
+            for name, server in servers.items() for schema in listed[name]]
+
+
+def warm() -> None:
+    """Start our servers in the background, so the first call is not the one
+    that pays for a process start."""
+    def go():
+        for server in builtin().values():
+            try:
+                with server._lock:
+                    server.start()
+            except Exception:
+                pass
+    threading.Thread(target=go, daemon=True, name="mcp-warm").start()
+
+
 def shutdown() -> None:
     for server in _servers.values():
         server.stop()
 
 
 def status() -> str:
-    servers = configured()
+    servers = {**builtin(), **configured()}
     if not servers:
         return ("No MCP servers configured. Add them under \"mcp_servers\" in "
                 f"{config.CONFIG_PATH}.")

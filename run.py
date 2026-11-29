@@ -7,6 +7,7 @@
     python run.py --testlog    write what you asked and what it said to a file
                                (add "bad" for the failures only)
     python run.py --selftest   load everything, print a report, exit
+    VirtualBuddy.exe --mcp files   serve one of the built-in MCP servers on stdio
     VirtualBuddy.exe --py script.py out.txt
                                run a script (the packaged app has no python.exe)
 
@@ -103,6 +104,11 @@ def run_script(script: str, out: str) -> int:
 if __name__ == "__main__":
     if len(sys.argv) >= 4 and sys.argv[1] == "--py":
         raise SystemExit(run_script(sys.argv[2], sys.argv[3]))
+    # One of VirtualBuddy's own MCP servers, on stdio. The packaged app has no
+    # python.exe to run `-m vb.servers`, so it serves them itself.
+    if len(sys.argv) >= 3 and sys.argv[1] == "--mcp":
+        from vb.servers import main as serve
+        raise SystemExit(serve(sys.argv[2]))
     if "--selftest" in sys.argv:
         raise SystemExit(selftest())
     # What a scheduled task runs in a frozen build. Without this branch the

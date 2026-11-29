@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Any
 
 _REGISTRY: dict[str, "Skill"] = {}
+_mcp_loaded = False
 
 
 @dataclass
@@ -101,6 +102,18 @@ def load_all() -> dict[str, Skill]:
             importlib.import_module(f"{pkg.__name__}.{name}")
         except ImportError:
             continue
+    # The capabilities, which live in VirtualBuddy's own MCP servers. Once:
+    # they are proxies built from cached tool lists, and rebuilding them on
+    # every call would swap out objects the router is holding.
+    global _mcp_loaded
+    if not _mcp_loaded:
+        _mcp_loaded = True
+        try:
+            from vb import mcp
+            for proxy in mcp.builtin_skills():
+                _REGISTRY.setdefault(proxy.name, proxy)
+        except Exception:
+            pass
     # And the tools the buddy wrote for itself, which live in the data folder.
     try:
         from vb import forge
