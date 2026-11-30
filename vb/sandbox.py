@@ -231,6 +231,45 @@ def _writes_only_inside(text: str, cwd: str | None) -> bool:
     return True
 
 
+# ---------------------------------------------------------------- approvals
+# How much the user wants to be asked. A yes to every package.json edit while
+# building a project teaches nothing except to click Yes without reading.
+#   ask   — every confirm-level action asks (the default)
+#   edits — writing, editing, moving and renaming anywhere go through; deleting,
+#           installing, shelling out and the rest still ask
+#   all   — nothing asks; DENY-level actions are still refused
+APPROVAL_LEVELS = ("ask", "edits", "all")
+_EDIT_REASON = re.compile(r"\bwrites\b|moves or renames|outside the working folder", re.I)
+
+
+def is_edit_reason(reason: str) -> bool:
+    return bool(_EDIT_REASON.search(reason or ""))
+
+
+def auto_approved(reason: str) -> bool:
+    """Does the user's approval setting already say yes to this?"""
+    if not reason or reason.startswith("REFUSED"):
+        return False
+    level = config.get("approvals", "ask")
+    if level == "all":
+        return True
+    if level == "edits" and is_edit_reason(reason):
+        return True
+    return reason in (config.get("always_allow") or [])
+
+
+def always_allow(reason: str) -> None:
+    """The dialog's "don't ask again": edits raise the level, anything else
+    is remembered by its reason ("shells out to another command")."""
+    if is_edit_reason(reason):
+        if config.get("approvals", "ask") == "ask":
+            config.set("approvals", "edits")
+        return
+    kept = list(config.get("always_allow") or [])
+    if reason not in kept:
+        config.set("always_allow", kept + [reason])
+
+
 # -------------------------------------------------------------------- audit
 def _log(kind: str, command: str, verdict: Verdict, code: int | None,
          seconds: float) -> None:

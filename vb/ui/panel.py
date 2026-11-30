@@ -187,9 +187,23 @@ class Panel(tk.Toplevel):
         self.save_lbl.pack(side="left", fill="x", expand=True, padx=(10, 4), pady=6)
         self._offer = None
 
-        self.foot = tk.Label(self, text="", bg=t.base, fg=t.text_faint,
-                             font=font(t, 9), anchor="w")
-        self.foot.pack(fill="x", padx=PAD, pady=(0, 10))
+        # Bottom bar. Left: the working folder (click to pick one, right-click
+        # for the whole PC) and how much it asks (click to cycle). Right: the
+        # model's status.
+        self.footbar = tk.Frame(self, bg=t.base)
+        self.footbar.pack(fill="x", padx=PAD, pady=(0, 10))
+        self.dir_chip = tk.Label(self.footbar, text="", bg=t.surface, fg=t.text,
+                                 font=font(t, 9), padx=6, pady=1, cursor="hand2")
+        self.dir_chip.pack(side="left")
+        self.dir_chip.bind("<Button-1>", lambda _e: self._pick_folder())
+        self.dir_chip.bind("<Button-3>", lambda _e: self._clear_folder())
+        self.ask_chip = tk.Label(self.footbar, text="", bg=t.surface, fg=t.text,
+                                 font=font(t, 9), padx=6, pady=1, cursor="hand2")
+        self.ask_chip.pack(side="left", padx=(6, 0))
+        self.ask_chip.bind("<Button-1>", lambda _e: self._cycle_approvals())
+        self.foot = tk.Label(self.footbar, text="", bg=t.base, fg=t.text_faint,
+                             font=font(t, 9), anchor="e")
+        self.foot.pack(side="right", fill="x", expand=True)
         self.refresh_footer()
 
     def _tags(self):
@@ -465,24 +479,60 @@ class Panel(tk.Toplevel):
         Tk may only be touched from the thread that owns it, so the dialog is
         scheduled onto the main loop and this thread waits for the answer.
         """
-        from tkinter import messagebox
+        from vb import sandbox
         shown = "\n".join(f"{k}: {str(v)[:300]}" for k, v in args.items())
         box: dict = {}
         answered = threading.Event()
+        always = ("Yes, allow edits from now on" if sandbox.is_edit_reason(reason)
+                  else "Yes, don't ask again for this")
 
         def ask():
-            try:
-                box["yes"] = messagebox.askyesno(
-                    "VirtualBuddy needs a yes",
-                    f"It wants to run {tool}, which {reason}.\n\n{shown}\n\n"
-                    f"Allow it?", parent=self)
-            finally:
+            t = self.theme
+            win = tk.Toplevel(self)
+            win.title("VirtualBuddy needs a yes")
+            win.configure(bg=t.base)
+            win.attributes("-topmost", True)
+            win.resizable(False, False)
+
+            def done(answer):
+                box["answer"] = answer
+                win.destroy()
                 answered.set()
+
+            win.protocol("WM_DELETE_WINDOW", lambda: done("no"))
+            tk.Label(win, text=f"It wants to run {tool}, which {reason}.",
+                     bg=t.base, fg=t.text, font=font(t, 10, "bold"), anchor="w",
+                     justify="left", wraplength=480).pack(fill="x", padx=16, pady=(14, 6))
+            body = tk.Text(win, height=min(14, shown.count("\n") + 2), width=64,
+                           bg=t.surface, fg=t.text_dim, font=(t.mono, 9),
+                           relief="flat", wrap="word", padx=8, pady=6)
+            body.insert("1.0", shown)
+            body.configure(state="disabled")
+            body.pack(fill="both", padx=16)
+            row = tk.Frame(win, bg=t.base)
+            row.pack(fill="x", padx=16, pady=12)
+            Button(row, "No", lambda: done("no"), t, width=60, height=28,
+                   size=9).pack(side="right", padx=(6, 0))
+            Button(row, always, lambda: done("always"), t, width=210, height=28,
+                   size=9).pack(side="right", padx=(6, 0))
+            Button(row, "Yes", lambda: done("yes"), t, primary=True, width=60,
+                   height=28, size=9).pack(side="right")
+            win.bind("<Return>", lambda _e: done("yes"))
+            win.bind("<Escape>", lambda _e: done("no"))
+            win.update_idletasks()
+            x = self.winfo_rootx() + (self.winfo_width() - win.winfo_width()) // 2
+            y = self.winfo_rooty() + 60
+            win.geometry(f"+{max(0, x)}+{max(0, y)}")
+            win.focus_force()
 
         self.after(0, ask)
         if not answered.wait(timeout=180):
             return False           # no answer in three minutes is a no
-        return bool(box.get("yes"))
+        answer = box.get("answer")
+        if answer == "always":
+            sandbox.always_allow(reason)
+            self.after(0, self.refresh_footer)
+        return answer in ("yes", "always")
 
     # -- actions ---------------------------------------------------------
     def _on_return(self, _event):
@@ -714,16 +764,44 @@ class Panel(tk.Toplevel):
         self.restyle(themes.get(nxt))
         self.on_avatar(nxt)
 
+    _ASK_LABELS = {"ask": "● asks first", "edits": "●● edits allowed",
+                   "all": "●●● allows all"}
+
     def refresh_footer(self):
         state = llm.status()
-        mode = "runs matches straight away" if config.get("mode") == "auto" \
-            else "asks before running"
         # Where commands will run, so "the project" is never a guess.
         from pathlib import Path as _P
         from vb import session
         chosen = session.chosen_cwd()
-        where = f"in {_P(chosen).name}" if chosen else "whole PC"
-        self.foot.configure(text=f"{where}  ·  {mode}  ·  {state['message']}")
+        name = _P(chosen).name if chosen else "whole PC"
+        self.dir_chip.configure(text=f"📁 {name[:22]}")
+        level = config.get("approvals", "ask")
+        self.ask_chip.configure(text=self._ASK_LABELS.get(level, self._ASK_LABELS["ask"]),
+                                fg=self.theme.accent if level != "ask" else self.theme.text)
+        self.foot.configure(text=state["message"])
+
+    def _pick_folder(self):
+        from tkinter import filedialog
+        from vb import session
+        start = session.chosen_cwd() or session.cwd()
+        picked = filedialog.askdirectory(parent=self, initialdir=start,
+                                         title="Work in which folder?")
+        if picked:
+            session.set_cwd(picked)
+            self.refresh_footer()
+
+    def _clear_folder(self):
+        from vb import session
+        session.clear_cwd()
+        self.refresh_footer()
+
+    def _cycle_approvals(self):
+        from vb import sandbox
+        levels = sandbox.APPROVAL_LEVELS
+        now = config.get("approvals", "ask")
+        nxt = levels[(levels.index(now) + 1) % len(levels)] if now in levels else "edits"
+        config.set("approvals", nxt)
+        self.refresh_footer()
 
     # -- theming ---------------------------------------------------------
     def restyle(self, t: Theme):
@@ -743,6 +821,10 @@ class Panel(tk.Toplevel):
         self.out.configure(bg=t.base, fg=t.text_dim)
         self.scroll.configure(troughcolor=t.base, bg=t.line)
         self.foot.configure(bg=t.base, fg=t.text_faint)
+        self.footbar.configure(bg=t.base)
+        for chip in (self.dir_chip, self.ask_chip):
+            chip.configure(bg=t.surface, fg=t.text)
+        self.refresh_footer()
         self.avatar_btn.set_text(t.label)
         for w in (self.mode_btn, self.avatar_btn, self.send_btn,
                   self.run_btn, self.alt_btn):

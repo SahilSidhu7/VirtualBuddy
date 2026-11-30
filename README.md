@@ -202,7 +202,14 @@ C:/dev" makes C:/dev the folder later requests run in: "add an About page",
 "now build it" and "run the tests" all happen there. Writing inside a folder
 you chose does not ask; deleting still does. Without one it works across the
 whole PC. "Work in C:/x", "what folder are we in" and "new session" manage it,
-and the panel's footer shows where it is.
+and the bottom-left chip shows it: click to pick a folder, right-click for the
+whole PC.
+
+**It asks as much as you want.** The chip beside it cycles: *asks first*
+(every risky step), *edits allowed* (writing, editing, moving files anywhere
+go through; deleting, installing and shelling out still ask), *allows all*
+(nothing asks; refused commands stay refused). The approval dialog also has
+"don't ask again". Config: `approvals`, `always_allow`.
 
 **It codes.** Scaffolding (`npm create vite`, `npx`, `pip`, `git`), reading
 code by line range, searching a project, editing with exact replacements,

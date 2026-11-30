@@ -153,6 +153,13 @@ def set_cwd(path: str) -> str:
     return _load()["cwd"]
 
 
+def clear_cwd() -> None:
+    """Back to working across the whole PC."""
+    with _lock:
+        _load()["cwd"] = ""
+        _save()
+
+
 # ---------------------------------------------------------- unfinished task
 def park(task: dict | None) -> None:
     """Keep (or clear) the state of a task that ran out of budget."""

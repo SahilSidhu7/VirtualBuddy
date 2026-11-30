@@ -215,7 +215,8 @@ def _dispatch(call: backends.ToolCall, approve: ApprovalFn | None,
                        f"{reason[9:]}. Find another way or tell the user.")
         return step
     if reason:
-        granted = bool(approve and approve(call.name, dict(call.args), reason))
+        granted = sandbox.auto_approved(reason) or \
+            bool(approve and approve(call.name, dict(call.args), reason))
         step.approved = granted
         tools.set_approved(call.name, granted)
         if not granted:

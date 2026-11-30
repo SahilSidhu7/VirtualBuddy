@@ -11,6 +11,10 @@ CONFIG_PATH = HOME / "config.json"
 
 DEFAULTS = {
     "mode": "manual",          # manual = confirm the match, auto = just run it
+    # ask = every risky step asks, edits = file writes/moves go through,
+    # all = nothing asks (refused commands stay refused). vb/sandbox.py.
+    "approvals": "ask",
+    "always_allow": [],        # reasons the user said "don't ask again" to
     "hotkey": "alt+shift+space",   # opens the command bar from any app
     # auto = install new versions quietly, ask = offer them, off = never check
     "update_mode": "ask",
