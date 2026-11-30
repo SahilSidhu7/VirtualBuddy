@@ -81,6 +81,11 @@ class App:
             elif not updater.frozen():
                 self.panel.show_result(_note("This copy runs from source.",
                                              "Update it with git pull."))
+            elif updater.last_error:
+                # Never "you're up to date" when the check itself failed.
+                note = _note("I couldn't check for updates.", updater.last_error)
+                note.ok = False
+                self.panel.show_result(note)
             else:
                 self.panel.show_result(_note(
                     f"You have the latest version ({updater.current()})."))

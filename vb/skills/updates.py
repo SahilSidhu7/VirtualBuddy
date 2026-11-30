@@ -30,6 +30,8 @@ def check_for_updates(**_) -> Result:
     progress.say("Asking GitHub for the latest release…")
     release = updater.available()
     if not release:
+        if updater.last_error:
+            return Result.fail("I couldn't check for updates.", updater.last_error)
         return Result(text=f"You have the latest version ({updater.current()}).")
     return Result(text=f"{release.summary()} You have {updater.current()}.",
                   detail='Say "update yourself" to install it.')

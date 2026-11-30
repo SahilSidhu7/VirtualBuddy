@@ -122,6 +122,19 @@ if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--mcp":
         from vb.servers import main as serve
         raise SystemExit(serve(sys.argv[2]))
+    # Diagnose updates from a terminal: what GitHub says, and why not if not.
+    if "--check-update" in sys.argv:
+        from vb import updater
+        release = updater.latest()
+        print(f"this copy: {updater.current()}  (installed: {updater.frozen()})")
+        if release:
+            newer = updater.parse(release.version) > updater.parse(updater.current())
+            print(f"latest:    {release.version}  {release.size} bytes  "
+                  f"checksum: {'yes' if release.sha256 else 'no'}  "
+                  f"{'-> update available' if newer else '(up to date)'}")
+        else:
+            print(f"could not check: {updater.last_error}")
+        raise SystemExit(0 if release else 1)
     if "--selftest" in sys.argv:
         raise SystemExit(selftest())
     # What a scheduled task runs in a frozen build. Without this branch the

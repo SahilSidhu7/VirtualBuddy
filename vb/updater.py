@@ -69,24 +69,79 @@ def frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+last_error = ""
+PAGE = f"https://github.com/{REPO}/releases/latest"
+
+
 def latest(timeout: float = 15) -> Release | None:
     """The newest published release (drafts and pre-releases excluded by
-    GitHub's /latest), or None when offline or it has no installer."""
+    GitHub's /latest), or None — and then `last_error` says why.
+
+    Two ways to ask, because the first can fail on its own: GitHub's API
+    allows 60 unsigned requests an hour per address, and a shared or busy
+    connection runs out. Version 0.11.1 then reported "you have the latest
+    version" on a machine two releases behind. The release page itself is
+    not rate-limited: it redirects to the newest tag, and the installer's
+    address follows from the tag.
+    """
+    global last_error
+    last_error = ""
+    try:
+        return _from_api(timeout)
+    except Exception as exc:
+        api_problem = _describe(exc)
+    try:
+        release = _from_page(timeout)
+        if release:
+            return release
+        last_error = f"GitHub's API failed ({api_problem}) and the release page had no installer."
+    except Exception as exc:
+        last_error = f"GitHub's API failed ({api_problem}); the release page failed too ({_describe(exc)})."
+    return None
+
+
+def _describe(exc: Exception) -> str:
+    import urllib.error
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code == 403 and exc.headers.get("X-RateLimit-Remaining") == "0":
+            return "rate limit reached for this connection"
+        return f"HTTP {exc.code}"
+    reason = getattr(exc, "reason", None)
+    return f"{type(exc).__name__}: {reason or exc}"[:160]
+
+
+def _from_api(timeout: float) -> Release | None:
     req = urllib.request.Request(API, headers={"Accept": "application/vnd.github+json",
                                                "User-Agent": "VirtualBuddy-updater"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            data = json.loads(r.read())
-    except Exception:
-        return None
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read())
     asset = next((a for a in data.get("assets") or [] if a.get("name") == ASSET), None)
     if not asset:
-        return None
+        raise RuntimeError("the latest release has no installer attached yet")
     digest = (asset.get("digest") or "").removeprefix("sha256:")
     return Release(version=data.get("tag_name", "").lstrip("v"),
                    notes=(data.get("body") or "")[:2000],
                    url=asset["browser_download_url"], size=int(asset.get("size") or 0),
                    sha256=digest)
+
+
+def _from_page(timeout: float) -> Release | None:
+    """The fallback: follow /releases/latest to its tag, then size the
+    installer with a HEAD request. No checksum this way, so the download is
+    checked for size only — it still comes over HTTPS from github.com."""
+    req = urllib.request.Request(PAGE, method="HEAD",
+                                 headers={"User-Agent": "VirtualBuddy-updater"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        final = r.geturl()
+    if "/releases/tag/" not in final:
+        return None
+    tag = final.rsplit("/releases/tag/", 1)[1].strip("/")
+    url = f"https://github.com/{REPO}/releases/download/{tag}/{ASSET}"
+    head = urllib.request.Request(url, method="HEAD",
+                                  headers={"User-Agent": "VirtualBuddy-updater"})
+    with urllib.request.urlopen(head, timeout=timeout) as r:
+        size = int(r.headers.get("Content-Length") or 0)
+    return Release(version=tag.lstrip("v"), notes="", url=url, size=size, sha256="")
 
 
 def available() -> Release | None:
@@ -172,6 +227,8 @@ def update_now(on_progress=None) -> tuple[bool, str]:
         return False, "This copy runs from source; update it with `git pull`."
     release = available()
     if not release:
+        if last_error:
+            return False, f"I couldn't check for updates: {last_error}"
         return False, f"You have the latest version ({current()})."
     installer = download(release, on_progress)
     install(installer)
