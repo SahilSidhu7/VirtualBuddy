@@ -177,6 +177,34 @@ Override with `work_models`, `fast_models`, `vision_model`, `embed_model` in
 Without a key you can still run everything local (files, processes, the file
 graph), but web answers degrade to scraped page text, and the buddy says so.
 
+## Projects, sessions and long tasks
+
+**It keeps the conversation** until you say "new session" — across restarts
+too. Older turns are folded into a summary rather than dropped, so "the
+project" an hour later still means the same project.
+
+**It has a working folder.** "Create a react project called shop in
+C:/dev" makes C:/dev the folder later requests run in: "add an About page",
+"now build it" and "run the tests" all happen there. Writing inside a folder
+you chose does not ask; deleting still does. Without one it works across the
+whole PC. "Work in C:/x", "what folder are we in" and "new session" manage it,
+and the panel's footer shows where it is.
+
+**It codes.** Scaffolding (`npm create vite`, `npx`, `pip`, `git`), reading
+code by line range, searching a project, editing with exact replacements,
+running builds and tests and reading their output, and running dev servers
+in the background (a command that never exits is moved there automatically).
+
+**Long tasks do not get lost.** A request gets 30 steps and 15 minutes
+(`task_steps`, `task_minutes` in the config). If it still runs out, everything
+done so far is kept, and **Continue** — or just saying "continue" — picks up
+exactly where it stopped.
+
+**Research for decisions.** "Write a research paper on indie SaaS pricing in
+C:/docs" runs two rounds of searching (the second aimed at what the first left
+open) and writes a cited Markdown report: summary, findings, options compared,
+risks, a recommendation, open questions.
+
 ## Growing: blocks it writes for itself, with your yes
 
 What the buddy can do is a library of small, general Python functions —

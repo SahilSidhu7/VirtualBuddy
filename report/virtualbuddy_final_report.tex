@@ -30,7 +30,8 @@ Chitkara University, Punjab, India}}
 VirtualBuddy is a Windows assistant that lives on the desktop as a small
 pixel character and opens from any app with a single keyboard shortcut. It
 can organise and read files, change system settings, drive the user's own
-web browser and run reminders and folder rules on a schedule. Its abilities
+web browser, build software projects in a folder the user names, and run
+reminders and folder rules on a schedule. Its abilities
 are 75 small, general Python functions, called blocks, each with its own
 automated test, served to the core application over the Model Context
 Protocol. When a request needs something no block covers, the assistant
@@ -72,6 +73,7 @@ The objectives were to
   \item Open the assistant from any app with one shortcut
   \item Keep the core small and move abilities into MCP servers
   \item Cover files, system settings, the browser and automation
+  \item Build and edit software projects, and finish long tasks
   \item Show the model only the tools a request needs
   \item Grow through small reusable blocks, kept only on consent
   \item Give every block an automated test
@@ -198,6 +200,19 @@ give the same answer as the loop. If anything fails, the model gets the
 exact error and one chance to fix it. Only then does the panel ask
 \emph{Save / Not now}, and only Save writes anything.
 
+\subsection{Projects, Sessions and Long Tasks}
+The conversation is kept on disk until the user asks for a new session, so a
+follow-up after a restart still knows what ``the project'' is. Older turns are
+folded into a running summary instead of being dropped. When a request to
+build something names a folder, that folder becomes the working folder:
+commands, scripts and relative paths run there, and writing inside it does not
+ask, although deleting still does.
+
+For coding, the agent has tools to read files by line range, search a
+project, edit with exact replacements, and run dev servers in the background.
+A request gets 30 steps and 15 minutes. If it still runs out, everything it
+has done is kept, and \emph{continue} resumes from exactly that point.
+
 \subsection{Updates}
 The app checks GitHub for a newer release when it starts and once a day.
 In \emph{ask} mode, the default, it offers the new version with an Install
@@ -236,7 +251,7 @@ Automation & 12 & reminders, schedules, folder rules, page watches, briefing \\ 
 
 \section{Implementation Status}
 Every planned component is built. Table~\ref{tab:status} shows where each
-part stands in version 0.11.1, the current release.
+part stands in version 0.12.0, the current release.
 
 \begin{table}[h]
 \caption{Project Implementation Status}
@@ -254,29 +269,31 @@ Hosted model layer & Complete \\ \hline
 Safety rules & Complete \\ \hline
 Windows installer & Released, 33\,MB \\ \hline
 Auto and manual updates & Complete, download tested \\ \hline
+Projects, sessions, continue & Complete, tested end to end \\ \hline
 Project website & Live \\ \hline
 \end{tabular}
 \end{table}
 
 \section{Testing and Evaluation}
 \subsection{Test Suites}
-Three suites run before every release. The route test sends 96 phrasings
-through the router without running anything; 36 of them are deliberately
+Three suites run before every release. The route test sends 99 phrasings
+through the router without running anything; 39 of them are deliberately
 worded differently from any example phrase. The block suite runs every
 block's own test in the sandbox. The smoke test starts the packaged app,
 starts all five servers from it and runs a script through it.
 
 \begin{table}[h]
-\caption{Test Results for Version 0.11.1}
+\caption{Test Results for Version 0.12.0}
 \label{tab:tests}
 \centering
 \begin{tabular}{|p{0.42\columnwidth}|p{0.46\columnwidth}|}
 \hline
 \textbf{Suite} & \textbf{Result} \\ \hline
-Route test & 96 of 96 \\ \hline
+Route test & 99 of 99 \\ \hline
 Block tests, automated & 62 of 62 \\ \hline
 Block tests, desktop only & 11 of 13 passed, 2 need a desktop \\ \hline
-Smoke test of installer & Passed, 121 skills, 5 servers \\ \hline
+Smoke test of installer & Passed, 124 skills, 5 servers \\ \hline
+Project scenarios & 6 of 6, described below \\ \hline
 Update download & Checksum verified; tampered file refused \\ \hline
 \end{tabular}
 \end{table}
@@ -289,7 +306,7 @@ automated session cannot press it.
 
 \subsection{Routing Accuracy}
 \begin{equation}
-\text{Routing accuracy} = \frac{\text{correctly routed}}{\text{total phrasings}} = \frac{96}{96}
+\text{Routing accuracy} = \frac{\text{correctly routed}}{\text{total phrasings}} = \frac{99}{99}
 \end{equation}
 Nine of those phrasings were added during the final phase, six of them
 after real requests went wrong in testing, such as a question about a Word document reaching the browser
@@ -324,6 +341,16 @@ The updater was tested by downloading the real 33\,MB installer, which
 matched its published checksum, and by giving it a wrong checksum, which it
 refused before anything could run.
 
+\subsection{Project Scenarios}
+Six developer scenarios were run through the real agent in a clean setup.
+Creating a React project in a named folder took 34 seconds, including the
+package install. Adding an About page took 8 steps and 27 seconds, and the
+build afterwards passed. A research paper on indie SaaS pricing was written as
+a 9\,KB cited Markdown file in the folder asked for. With the step budget cut
+to three, a four-part task stopped after two files, and \emph{continue}
+finished it without redoing them. The conversation and working folder
+survived a simulated restart, and ``new session'' cleared them.
+
 \subsection{Problems Found by Testing}
 Testing found real bugs, and each one has a regression test or guard:
 \begin{itemize}
@@ -332,6 +359,9 @@ Testing found real bugs, and each one has a regression test or guard:
   \item The installed app could not install packages and hung trying
   \item Tests were writing into the user's real undo history
   \item Edits to block phrases were hidden by a stale cache
+  \item The critic's retry got half the step budget and lost the work
+  \item Re-reading a file after editing it was refused as a repeat
+  \item A dev server's child process kept the agent waiting for ever
 \end{itemize}
 
 \section{Limitations}
