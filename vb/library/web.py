@@ -253,6 +253,18 @@ _FIND = """
 """
 
 
+def _wait_for(page: dict, expression: str, seconds: float = 5):
+    """Evaluate until it returns something other than None, or time runs
+    out. A page can report "complete" a moment before a script-built form
+    is on it; on a slow machine that moment failed a test."""
+    end = time.time() + seconds
+    while True:
+        value = _eval(page, expression)
+        if value is not None or time.time() >= end:
+            return value
+        time.sleep(0.25)
+
+
 def browser_click(target: str, tab: str = "") -> bool:
     """Click a link or button by its visible text (or a CSS selector).
     Refuses buttons that spend money or commit the user to something."""
@@ -260,7 +272,7 @@ def browser_click(target: str, tab: str = "") -> bool:
         raise PermissionError(f"“{target}” looks like it commits you to something. "
                               "That click is yours to make.")
     page = _pick(tab)
-    label = _eval(page, f"""(function() {{
+    label = _wait_for(page, f"""(function() {{
         const el = {_FIND}({json.dumps(target)});
         if (!el) return null;
         const text = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim();
@@ -280,7 +292,7 @@ def browser_type(field: str, text: str, submit: bool = False, tab: str = "") -> 
     """Type into a field found by its label, placeholder, name or a CSS
     selector. Never into password, card or code fields."""
     page = _pick(tab)
-    info = _eval(page, f"""(function() {{
+    info = _wait_for(page, f"""(function() {{
         const el = {_FIND}({json.dumps(field)});
         if (!el) return null;
         return [el.type || '', el.name || '', el.id || '', el.getAttribute('autocomplete') || '',
