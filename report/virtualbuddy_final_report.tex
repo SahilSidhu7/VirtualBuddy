@@ -1,0 +1,361 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage[hyphens]{url}
+\usepackage{flushend}      % balance the two columns on the last page
+% Times, as IEEEtran expects. Under pdfLaTeX the class sets it up itself;
+% under XeTeX (Tectonic) it has to be loaded by file name.
+\usepackage{iftex}
+\ifXeTeX
+  \usepackage{fontspec}
+  \setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular,
+    BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
+  \setmonofont{texgyrecursor}[Extension=.otf, UprightFont=*-regular,
+    BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
+  \usepackage{unicode-math}
+  \setmathfont{texgyretermes-math.otf}
+\fi
+
+\begin{document}
+
+\title{VirtualBuddy: A Desktop Assistant That Grows by Reusable Blocks}
+
+\author{\IEEEauthorblockN{Sahilpreet Singh Sidhu}
+\IEEEauthorblockA{Department of Computer Science and Engineering\\
+Chitkara University, Punjab, India}}
+
+\maketitle
+
+\begin{abstract}
+VirtualBuddy is a Windows assistant that lives on the desktop as a small
+pixel character and opens from any app with a single keyboard shortcut. It
+can organise and read files, change system settings, drive the user's own
+web browser and run reminders and folder rules on a schedule. Its abilities
+are 75 small, general Python functions, called blocks, each with its own
+automated test, served to the core application over the Model Context
+Protocol. When a request needs something no block covers, the assistant
+works it out with a language model, splits the reusable parts into new
+blocks, tests them and asks the user whether to keep them. This report
+describes the finished system, how it was built and tested, and what the
+measurements show. In our tests a repeated task fell from 26.9 to 2.9
+seconds once its blocks were saved, and showing the model only the five
+most relevant tools cut prompt tokens by 63 percent.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Agents, Large Language Models, Tool Use, Model Context Protocol, Desktop
+Automation, Windows
+\end{IEEEkeywords}
+
+\section{Introduction}
+Chat assistants are good at answering questions, but most of them cannot
+touch the computer they run on. They cannot sort a messy Downloads folder,
+turn the volume down or click through a website for you.
+
+VirtualBuddy started as an attempt to close that gap with a model running
+on the user's own graphics card. That version worked, but an 8\,GB laptop
+card limits how capable a model can be, and the answers showed it. The
+second phase moved the model to NVIDIA's free hosted API. The third phase,
+described here, changed how the assistant grows. Instead of saving one
+large script for every task, it now builds a library of small functions
+that can be combined, and it keeps nothing without the user's consent.
+
+\section{Problem Statement and Objectives}
+Desktop assistants tend to fall into one of two traps. Some only know a
+fixed list of commands. Others call a language model for everything, which
+is slow, costs a lot of tokens and gets worse as the number of tools grows.
+The aim was an assistant that is quick for common requests, copes with new
+ones, and gets faster at the tasks a particular user actually asks for.
+
+The objectives were to
+\begin{itemize}
+  \item Open the assistant from any app with one shortcut
+  \item Keep the core small and move abilities into MCP servers
+  \item Cover files, system settings, the browser and automation
+  \item Show the model only the tools a request needs
+  \item Grow through small reusable blocks, kept only on consent
+  \item Give every block an automated test
+  \item Ship a one-click Windows installer that keeps itself updated
+\end{itemize}
+
+\section{Project Scope}
+The project covers the desktop interface, request routing, the agent loop,
+the hosted model layer, five MCP servers, 75 shipped blocks, the
+consent-based learning flow, the test suites, and the installer with
+its updater. Signing in
+to websites, entering passwords and making payments are left out on
+purpose. Voice input exists in the source code but is not part of the
+installed app.
+
+\section{Existing and Proposed System}
+Existing tools sit at different points. Command launchers are fast but rigid.
+General chat assistants are flexible but cannot act on the machine.
+Agent frameworks can act, but they usually send every tool to the model
+on every turn, and they learn by saving whole scripts that are hard to
+reuse.
+
+The proposed system routes a request to a matching block when one exists,
+falls back to the agent loop when none does, and turns new work into
+reusable blocks. Its workflow is
+\begin{enumerate}
+  \item The user presses Alt+Shift+Space and types a request
+  \item Tool search scores every tool and picks the best five
+  \item A strong match runs a block or saved recipe directly
+  \item Otherwise the agent loop works on it step by step
+  \item A critic checks the answer before it is shown
+  \item New work is split into blocks, tested and offered to keep
+\end{enumerate}
+
+\section{Technology Stack}
+\textbf{Python and Tkinter} The desktop character, the panel and the core.
+
+\textbf{NVIDIA API} Nemotron models for chat, vision and embeddings
+through an OpenAI-compatible endpoint.
+
+\textbf{Model Context Protocol} JSON-RPC over standard input and output
+between the core and its five servers.
+
+\textbf{ctypes and the Win32 API} The global shortcut, windows and the
+clipboard, with no extra packages.
+
+\textbf{pypdf, python-docx, openpyxl, python-pptx} Reading documents.
+
+\textbf{pycaw} Volume control through Windows Core Audio.
+
+\textbf{websocket-client} Driving Chromium browsers over the DevTools
+Protocol.
+
+\textbf{PyInstaller, Inno Setup and GitHub Actions} Building, testing
+and publishing the installer.
+
+\section{System Architecture}
+The core is deliberately small. It holds the panel and command bar, the
+router, the agent loop, memory and the forge that proposes new blocks.
+Everything the assistant can do lives in five MCP servers, each its own
+process: files, system, web, automation and the block library. A slow
+research run therefore never blocks a volume change, and one server
+crashing does not take the others down. Because the servers speak a
+standard protocol, other MCP clients such as Claude Desktop can use them
+as well.
+
+\begin{figure}[h]
+\centering
+\fbox{\parbox{0.92\columnwidth}{\centering
+Command Bar (Alt+Shift+Space)\\ $\downarrow$\\
+Tool Search (best 5 of 126)\\ $\downarrow$\\
+{\footnotesize \fbox{Block or Recipe}\ \fbox{Agent Loop}}\\ $\downarrow$\\
+{\footnotesize \fbox{files}\ \fbox{system}\ \fbox{web}\ \fbox{automation}\ \fbox{library}}\\ $\downarrow$\\
+Critic\\ $\downarrow$\\
+Answer\\ $\downarrow$\\
+Forge: test, then ask to save}}
+\caption{How a request moves through VirtualBuddy}
+\label{fig:flow}
+\end{figure}
+
+\section{Modules}
+\subsection{Command Bar}
+A global shortcut is registered with the Windows \texttt{RegisterHotKey}
+call through ctypes, on a thread with its own message loop. Pressing
+Alt+Shift+Space shows the panel at the top centre of the monitor under the
+mouse, with the keyboard already in the text box. Escape hides it and hands
+focus back to the app the user was in. Alt+Space was avoided because
+Windows and PowerToys already use it.
+
+\subsection{MCP Servers}
+Each server is a list of skill modules served over standard input and
+output. Every tool carries its example phrases, trigger words and a danger
+flag in its metadata, and the core rebuilds a routable skill from them, so
+the router and the approval rules work as if the tool were local.
+Argument parsing stays inside the server. The installed app has no separate
+Python, so it serves them itself with \texttt{VirtualBuddy.exe --mcp files}.
+
+\subsection{Tool Search}
+With 126 tools, sending every description on every turn would be
+slow and expensive, and it makes the model's choice worse. Following the
+tool search pattern OpenAI introduced, every tool is deferred. A score
+combines word and character n-grams with embedding similarity,
+\begin{equation}
+S_t = (1-w)\,s_{\text{ngram}}(q,t) + w\,\min(1,\ k\,s_{\text{embed}}(q,t))
+\end{equation}
+with $w = 0.35$ and $k = 2.5$ chosen by measurement. The best five tools
+are offered, plus a \texttt{search\_tools} call the model can use to load
+more in the middle of a task.
+
+\subsection{The Block Library}
+A block is one plain function with typed arguments, a docstring and no
+hard-coded paths, for example \texttt{list\_files(folder, pattern)} or
+\texttt{file\_hash(path)}. Blocks return data, not sentences, so the same
+block serves many tasks. Scripts the agent writes import them with
+\texttt{from vblib import ...}, so it composes existing code rather than
+writing it again.
+
+\subsection{Learning with Consent}
+After a run that worked, the forge shows the model what the loop did and
+the blocks that already exist. It asks for any missing blocks plus a
+recipe, which is the whole task as one function. Each new block's test runs
+in the sandbox against temporary files only. The recipe is re-run and must
+give the same answer as the loop. If anything fails, the model gets the
+exact error and one chance to fix it. Only then does the panel ask
+\emph{Save / Not now}, and only Save writes anything.
+
+\subsection{Updates}
+The app checks GitHub for a newer release when it starts and once a day.
+In \emph{ask} mode, the default, it offers the new version with an Install
+button. In \emph{auto} mode it installs on its own, and \emph{off} stops the
+checks. ``Check for updates'' in the menu, or asking ``update yourself'',
+works in every mode. The installer is downloaded, checked against the
+SHA-256 digest GitHub publishes for it, run silently, and the new version
+starts by itself when it finishes.
+
+\subsection{Safety}
+Every script is classified before it runs. Deleting, moving, killing
+processes and changing system settings ask first, and deletion goes to the
+Recycle Bin. The browser blocks never type into password, card or security
+code fields and never click a control about buying or paying. Tests point
+every file they write into a temporary folder, so they cannot touch the
+user's real data.
+
+\section{Task Catalogue}
+Table~\ref{tab:areas} lists the shipped blocks by area. The full list, with
+a line on each block and how it is tested, is generated from the code
+into \texttt{TASKS.md}.
+
+\begin{table}[h]
+\caption{Shipped Blocks by Area}
+\label{tab:areas}
+\centering
+\begin{tabular}{|p{0.2\columnwidth}|p{0.09\columnwidth}|p{0.55\columnwidth}|}
+\hline
+\textbf{Area} & \textbf{Blocks} & \textbf{Examples} \\ \hline
+Files & 20 & read PDF and Word, search inside, duplicates, organise with undo, rename, convert, merge PDFs, backup \\ \hline
+System & 30 & volume, brightness, dark mode, Wi-Fi, windows, clipboard, apps, startup, power, notifications \\ \hline
+Browser & 13 & open, read, click, type, fill forms, screenshot, download \\ \hline
+Automation & 12 & reminders, schedules, folder rules, page watches, briefing \\ \hline
+\end{tabular}
+\end{table}
+
+\section{Implementation Status}
+Every planned component is built. Table~\ref{tab:status} shows where each
+part stands in version 0.11.1, the current release.
+
+\begin{table}[h]
+\caption{Project Implementation Status}
+\label{tab:status}
+\centering
+\begin{tabular}{|p{0.44\columnwidth}|p{0.44\columnwidth}|}
+\hline
+\textbf{Component} & \textbf{Status} \\ \hline
+Command bar and shortcut & Complete \\ \hline
+Five MCP servers & Complete, tested from installer \\ \hline
+Tool search & Complete, measured \\ \hline
+Block library (75 blocks) & Complete, all tested \\ \hline
+Learning with consent & Complete, tested end to end \\ \hline
+Hosted model layer & Complete \\ \hline
+Safety rules & Complete \\ \hline
+Windows installer & Released, 33\,MB \\ \hline
+Auto and manual updates & Complete, download tested \\ \hline
+Project website & Live \\ \hline
+\end{tabular}
+\end{table}
+
+\section{Testing and Evaluation}
+\subsection{Test Suites}
+Three suites run before every release. The route test sends 96 phrasings
+through the router without running anything; 36 of them are deliberately
+worded differently from any example phrase. The block suite runs every
+block's own test in the sandbox. The smoke test starts the packaged app,
+starts all five servers from it and runs a script through it.
+
+\begin{table}[h]
+\caption{Test Results for Version 0.11.1}
+\label{tab:tests}
+\centering
+\begin{tabular}{|p{0.42\columnwidth}|p{0.46\columnwidth}|}
+\hline
+\textbf{Suite} & \textbf{Result} \\ \hline
+Route test & 96 of 96 \\ \hline
+Block tests, automated & 62 of 62 \\ \hline
+Block tests, desktop only & 11 of 13 passed, 2 need a desktop \\ \hline
+Smoke test of installer & Passed, 121 skills, 5 servers \\ \hline
+Update download & Checksum verified; tampered file refused \\ \hline
+\end{tabular}
+\end{table}
+
+The thirteen desktop-only tests need speakers, a screen or Wi-Fi. Eleven of
+them passed from the test session. The window list came back empty there,
+because that session has no desktop of its own, and the notification test
+was left out so that nothing popped up on screen during testing. The global shortcut is also checked by hand, since an
+automated session cannot press it.
+
+\subsection{Routing Accuracy}
+\begin{equation}
+\text{Routing accuracy} = \frac{\text{correctly routed}}{\text{total phrasings}} = \frac{96}{96}
+\end{equation}
+Nine of those phrasings were added during the final phase, six of them
+after real requests went wrong in testing, such as a question about a Word document reaching the browser
+instead of the document reader.
+
+\subsection{Token Use}
+The same four live requests were run with tool search and with every tool
+offered.
+\begin{equation}
+\text{Saving} = 1 - \frac{T_{\text{search}}}{T_{\text{all}}} = 1 - \frac{24.9\text{k}}{67.3\text{k}} \approx 63\%
+\end{equation}
+All four requests succeeded both ways. One needed an extra step when the
+model saw every tool, because it reached for a disk tool that did not fit.
+
+\subsection{Growth}
+Finding duplicate files in a test folder took 26.9 seconds through the
+agent loop. The forge then proposed one new block, built on two existing
+ones, and a recipe for the task. After Save, the same request on another
+folder took 2.9 seconds and gave a correct answer.
+\begin{equation}
+\text{Speed-up} = \frac{T_{\text{loop}}}{T_{\text{recipe}}} = \frac{26.9}{2.9} \approx 9.3
+\end{equation}
+
+\subsection{Live Checks}
+Answers were checked against independent counts. The installed app
+reported a folder as 82,444 bytes across 45 files, which matched. The
+volume was set to 30 and put back. A reminder was scheduled for two
+minutes ahead, registered by Windows at the right time on a day-first date
+format, and cancelled.
+
+The updater was tested by downloading the real 33\,MB installer, which
+matched its published checksum, and by giving it a wrong checksum, which it
+refused before anything could run.
+
+\subsection{Problems Found by Testing}
+Testing found real bugs, and each one has a regression test or guard:
+\begin{itemize}
+  \item Two scripts started in the same millisecond overwrote each other
+  \item A printing error left a scheduled job stuck on a hidden dialog
+  \item The installed app could not install packages and hung trying
+  \item Tests were writing into the user's real undo history
+  \item Edits to block phrases were hidden by a stale cache
+\end{itemize}
+
+\section{Limitations}
+The assistant depends on NVIDIA's free API, so it needs an internet
+connection and is subject to rate limits. Which models answer on a free key
+varies, which is why every tier falls back through a list. Accuracy on a
+broad set of tasks with the hosted model has not yet been measured over
+repeated runs, and earlier runs on a small set varied a lot between
+attempts. The app is Windows-only.
+
+\section{Conclusion and Future Work}
+VirtualBuddy now does real work on the desktop from a single shortcut. It
+keeps its core small, shows the model only the tools a request needs, and
+grows by small tested blocks that the user chooses to keep. The next steps
+are a repeated accuracy study on the hosted model, letting users share the
+blocks their assistant has learned, voice input in the installed app, and
+support for operating systems other than Windows.
+
+\begin{thebibliography}{1}
+\bibitem{mcp} Anthropic, ``Model Context Protocol specification,'' 2024. [Online]. Available: \url{https://modelcontextprotocol.io}
+\bibitem{toolsearch} OpenAI, ``Tool search,'' OpenAI API documentation, 2026. [Online]. Available: \url{https://developers.openai.com/api/docs/guides/tools-tool-search}
+\bibitem{nvidia} NVIDIA, ``NVIDIA API catalog,'' 2026. [Online]. Available: \url{https://build.nvidia.com}
+\bibitem{cdp} Google, ``Chrome DevTools Protocol.'' [Online]. Available: \url{https://chromedevtools.github.io/devtools-protocol}
+\bibitem{repo} S. S. Sidhu, ``VirtualBuddy source code,'' GitHub, 2026. [Online]. Available: \url{https://github.com/SahilSidhu7/VirtualBuddy}
+\end{thebibliography}
+
+\end{document}

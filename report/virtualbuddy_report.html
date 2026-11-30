@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VirtualBuddy Project Report</title>
+<style>
+  @page { size: 8.5in 11in; margin: 0.75in 0.62in 0.9in 0.62in; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: "Times New Roman", Times, serif; font-size: 10pt;
+         line-height: 1.22; color: #000; background: #fff; margin: 0; }
+  .head { text-align: center; margin-bottom: 14pt; }
+  h1 { font-size: 23pt; font-weight: normal; line-height: 1.15; margin: 0 0 12pt; }
+  .author { font-size: 11pt; margin: 0; }
+  .aff { font-size: 10pt; margin: 2pt 0 0; line-height: 1.25; }
+  .cols { column-count: 2; column-gap: 0.24in; text-align: justify;
+          hyphens: auto; -webkit-hyphens: auto; }
+  .abstract { font-weight: bold; font-size: 9pt; line-height: 1.2; margin: 0 0 4pt; }
+  .abstract i, .terms i { font-weight: bold; }
+  .terms { font-weight: bold; font-size: 9pt; margin: 0 0 8pt; }
+  h2 { font-size: 10pt; font-weight: normal; font-variant: small-caps;
+       text-align: center; letter-spacing: .02em; margin: 11pt 0 5pt;
+       break-after: avoid; }
+  p { margin: 0 0 2pt; text-indent: 1em; }
+  p.flush { text-indent: 0; }
+  ul, ol { margin: 2pt 0 4pt; padding-left: 1.6em; }
+  li { margin: 0; text-align: left; }
+  dl { margin: 2pt 0 4pt; }
+  dt { font-weight: bold; display: inline; }
+  dd { display: inline; margin: 0; }
+  dd::after { content: ""; display: block; margin-bottom: 2pt; }
+  code { font-family: "Courier New", monospace; font-size: 9pt; font-weight: bold; }
+  figure { margin: 10pt 0 8pt; break-inside: avoid; }
+  .flow { border: .6pt solid #000; padding: 6pt 0; text-align: center;
+          font-size: 10pt; line-height: 1.25; }
+  .flow .arrow { display: block; font-size: 9pt; line-height: 1; }
+  .flow .fork { display: flex; justify-content: center; gap: 6pt; font-size: 9pt; }
+  .flow .fork span { border: .5pt solid #000; padding: 1pt 4pt; }
+  figcaption { font-size: 8pt; text-align: center; margin-top: 4pt; }
+  .tcap { text-align: center; font-size: 8pt; margin: 8pt 0 3pt; line-height: 1.3; }
+  .tcap .sc { font-variant: small-caps; font-size: 9pt; }
+  table { border-collapse: collapse; width: 100%; font-size: 8.6pt;
+          margin-bottom: 6pt; break-inside: avoid; }
+  th, td { border: .5pt solid #000; padding: 1pt 4pt; text-align: left;
+           vertical-align: top; line-height: 1.15; }
+  th { font-weight: bold; }
+  .eq { display: flex; align-items: center; margin: 6pt 0; break-inside: avoid; }
+  .eq math { flex: 1; font-size: 11pt; }
+  .eq .n { width: 2em; text-align: right; }
+  .refs { font-size: 8pt; line-height: 1.2; padding-left: 2.2em; }
+  .refs li { margin-bottom: 2pt; }
+</style>
+</head>
+<body>
+
+<div class="head">
+  <h1>VirtualBuddy: A Desktop Assistant That Writes Its Own Tools</h1>
+  <p class="author">Sahilpreet Singh Sidhu</p>
+  <p class="aff">Department of Computer Science and Engineering<br>
+  Chitkara University, Punjab, India</p>
+</div>
+
+<div class="cols">
+
+<p class="abstract flush"><i>Abstract</i>—VirtualBuddy is a small Windows assistant that sits on the
+desktop as a pixel character. You type a request and it either runs one of its
+built-in skills or works through the problem step by step with a language
+model, writing and running short Python scripts as it goes. The newest version
+moves the model off the user's graphics card and onto NVIDIA's free hosted API,
+which removed the main limit on answer quality. It also adds a way for the
+assistant to grow: once it solves a new kind of request, it turns that work
+into a tool of its own, tests the tool, and reuses it next time. This report
+describes the design, what has been built so far, and how it is being tested.</p>
+<p class="terms flush"><i>Index Terms</i>—Agents, Large Language Models, Tool
+Use, Desktop Automation, Python, Windows</p>
+
+<h2>I. Introduction</h2>
+<p>Most people already have a chat assistant open in a browser tab. What those
+assistants can't easily do is touch the computer they're running on. They
+can't tell you which folder is eating your disk, count the files in a project,
+or open your browser and start a search for you.</p>
+<p>VirtualBuddy tries to fill that gap. It lives on the desktop, knows the
+machine it runs on, and can act on it, with a few firm limits around anything
+that can't be undone. It started as a project that ran entirely on a local
+model. That kept it free, but an 8GB laptop card caps how good a model can be,
+and the quality showed. Version 0.10 switched to a hosted model and added
+tools that the assistant writes for itself.</p>
+
+<h2>II. Problem Statement and Objectives</h2>
+<p>General chat tools answer questions well but can't act on the user's own
+computer. Local assistants can act, but they tend to be either rigid, with a
+fixed list of commands, or slow and unreliable when they rely on a small
+model. The goal here is an assistant that handles everyday requests quickly
+and still copes with requests nobody planned for.</p>
+<p class="flush">The objectives are to</p>
+<ul>
+  <li>Route common requests straight to a matching skill</li>
+  <li>Handle new requests with an agent loop that can run code</li>
+  <li>Use a capable hosted model at no cost to the user</li>
+  <li>Turn solved requests into reusable, tested tools</li>
+  <li>Ask before anything that can't be undone</li>
+  <li>Research the web and cite every source</li>
+  <li>Ship a one-click Windows installer</li>
+</ul>
+
+<h2>III. Project Scope</h2>
+<p>The project covers request routing, the agent loop, the hosted model layer,
+self-written tools, web research, file and process management, memory, and
+packaging for Windows. Signing in to websites, entering passwords and making
+payments are deliberately left out. Clicking through web pages and voice input
+work from a source install but not yet from the packaged app.</p>
+
+<h2>IV. Existing and Proposed System</h2>
+<p>Existing assistants mostly sit at one of two ends. Chat tools are capable
+but cut off from the machine, and command launchers can reach the machine but
+only do what they were programmed to do. The earlier, fully local version of
+this project ran into a third problem: the model it could afford to run was
+often the weakest part of the system.</p>
+<p>The proposed system combines a fast router, a hosted model and a growing
+shelf of tools. Its workflow is</p>
+<ol>
+  <li>The user types a request in the panel</li>
+  <li>The router scores it against every skill</li>
+  <li>A strong match runs that skill or learned tool</li>
+  <li>Otherwise the agent loop works on it step by step</li>
+  <li>A critic checks the answer before it is shown</li>
+  <li>A verified solution may become a new tool</li>
+</ol>
+
+<h2>V. Technology Stack</h2>
+<dl>
+  <dt>Python and Tkinter</dt> <dd>Run the desktop character, the panel and
+  everything behind them.</dd>
+  <dt>NVIDIA API</dt> <dd>Provides the Nemotron chat, vision and embedding
+  models through an OpenAI-compatible endpoint.</dd>
+  <dt>httpx and trafilatura</dt> <dd>Fetch web pages and pull out the readable
+  text.</dd>
+  <dt>SQLite</dt> <dd>Stores the file index and the memory, with full-text
+  search and stored vectors.</dd>
+  <dt>NumPy</dt> <dd>Scores requests against skill phrases.</dd>
+  <dt>psutil and send2trash</dt> <dd>Read system health and delete files to
+  the Recycle Bin rather than for good.</dd>
+  <dt>PyInstaller, Inno Setup and GitHub Actions</dt> <dd>Build, test and
+  publish the Windows installer.</dd>
+</dl>
+
+<h2>VI. System Architecture</h2>
+<p>Everything runs on the user's machine except the model calls. The panel
+passes each request to the router, which decides whether a known skill can
+answer it. If none can, the agent loop asks the model what to do next, runs
+the chosen tool in a sandbox, and repeats until it has an answer. A critic
+reviews that answer, and if it holds up, the forge tries to turn the work into
+a reusable tool.</p>
+
+<figure>
+  <div class="flow">
+    Desktop Panel<span class="arrow">↓</span>
+    Skill Router<span class="arrow">↓</span>
+    <div class="fork"><span>Built-in Skill</span><span>Learned Tool</span><span>Agent Loop</span></div>
+    <span class="arrow">↓</span>
+    Sandbox and Approval<span class="arrow">↓</span>
+    Critic<span class="arrow">↓</span>
+    Answer<span class="arrow">↓</span>
+    Tool Forge
+  </div>
+  <figcaption>Fig. 1. How a request moves through VirtualBuddy</figcaption>
+</figure>
+
+<h2>VII. Skills and Routing</h2>
+<p>The current build has 43 skills, grouped roughly as follows.</p>
+<ul>
+  <li>Web search, page reading and cited research</li>
+  <li>Finding files and summarising disk use</li>
+  <li>Creating, editing, moving and deleting files</li>
+  <li>Running apps, CPU, memory and GPU status</li>
+  <li>Opening apps, folders, sites and browser searches</li>
+  <li>Tasks, reminders and scheduled jobs</li>
+  <li>Looking at the screen or at an image</li>
+  <li>Handing coding work to Claude Code</li>
+  <li>Building, listing and removing learned tools</li>
+</ul>
+<p>Each skill lists a handful of example phrasings. The router turns the
+request and every phrasing into hashed word and character n-gram vectors and
+compares them by cosine similarity, which takes well under a millisecond and
+needs no model at all.</p>
+<div class="eq">
+  <math display="block"><mi>s</mi><mo>(</mo><mi>q</mi><mo>,</mo><mi>p</mi><mo>)</mo><mo>=</mo>
+  <mfrac><mrow><mi>q</mi><mo>·</mo><mi>p</mi></mrow>
+  <mrow><mo>‖</mo><mi>q</mi><mo>‖</mo><mspace width="2px"/><mo>‖</mo><mi>p</mi><mo>‖</mo></mrow></mfrac></math>
+  <span class="n">(1)</span>
+</div>
+<p>A skill's score is its best match across its phrasings, plus a small
+capped bonus when one of its giveaway words appears. The cap matters, because
+a keyword should help a skill win but never decide on its own.</p>
+<div class="eq">
+  <math display="block"><msub><mi>S</mi><mi>k</mi></msub><mo>=</mo><mo>min</mo><mo>(</mo><mn>1</mn><mo>,</mo>
+  <munder><mo>max</mo><mi>p</mi></munder><mi>s</mi><mo>(</mo><mi>q</mi><mo>,</mo><mi>p</mi><mo>)</mo><mo>+</mo><msub><mi>b</mi><mi>k</mi></msub><mo>)</mo>
+  <mo>,</mo><mspace width="6px"/><msub><mi>b</mi><mi>k</mi></msub><mo>≤</mo><mn>0.34</mn></math>
+  <span class="n">(2)</span>
+</div>
+
+<h2>VIII. Language Models</h2>
+<p>Model calls go to NVIDIA's free API in three tiers. Which models a free key
+can actually reach turned out to vary, with some returning "not found" and
+others queueing for over a minute, so each tier is an ordered list rather than
+a single name.</p>
+<dl>
+  <dt>Work tier</dt> <dd>Nemotron 3 Ultra (550B), then GPT-OSS 20B. It drives
+  the agent loop and writes new tools. It answered a tool-calling test in
+  about 1.1 seconds.</dd>
+  <dt>Fast tier</dt> <dd>Nemotron 3.5 Lightning (30B). It handles the critic,
+  reading a tool's arguments out of a request, and planning searches.</dd>
+  <dt>Vision and embeddings</dt> <dd>Nemotron VL for screenshots and a 1B
+  embedding model for memory search.</dd>
+</dl>
+<p>A model that answers "not found" is dropped for the session, and a rate
+limit or timeout moves the request on to the next model. One lesson came from
+testing. These models reason before they answer, and the reasoning uses the
+same token budget as the answer, so short replies came back empty and research
+write-ups were cut off mid-sentence. Reasoning is now switched off for quick
+calls and left on for the loop.</p>
+
+<h2>IX. Agent Loop Implementation</h2>
+<p>The loop gives the model the request, any relevant memories and a short
+menu of tools. It always includes reading and writing files, listing folders,
+running Python or shell commands and finishing, plus up to six skills the
+router scored well. The model picks one tool per turn, sees the result, and
+picks again. A run stops after 12 steps or 5 minutes.</p>
+<p>Several guards came straight out of testing. The loop won't accept an
+answer before any tool has run, since early versions happily reported file
+counts they never counted. Repeating the same call is flagged as going in
+circles. After two bad turns in a row the request can move to a stronger
+tier.</p>
+
+<h2>X. Sandbox and Approval</h2>
+<p>Every script and command is classified before it runs. Some actions are
+refused outright. Others, such as deleting files, killing processes, or
+writing outside the assistant's own workspace, need the user to say yes, and
+everything else runs straight away. Python and shell commands are checked
+separately. A bug in testing showed why: the <code>-&gt;</code> in a Python
+type hint was being read as a shell redirect, so every self-written tool asked
+for permission it didn't need.</p>
+<p>Routing has thresholds too. In auto mode a skill runs without asking when
+it scores 0.45 or more, and a learned tool needs 0.55, because its phrasings
+were written by a model from a single example. Dangerous skills always ask,
+whatever their score.</p>
+
+<h2>XI. Self-Written Tools</h2>
+<p>This is the part that lets the assistant grow. After a run that worked,
+passed the critic and involved real work such as running a script, the work
+model is asked to rewrite what happened as one Python function with named
+arguments.</p>
+<p>That function isn't trusted on sight. It runs on the same request the loop
+just answered, and a second model checks whether both answers give the same
+facts. Only then is it saved, as two plain files the user can read or delete.
+From then on, a matching request skips the loop: one quick model call fills in
+the arguments, and the tool runs. A tool that fails three times is retired.</p>
+<p>In testing, a request to count the lines of Python in a folder took 11.6
+seconds through the loop. The tool built from that run then answered two
+differently worded requests about other folders in 0.7 seconds each.</p>
+
+<h2>XII. Implementation Status</h2>
+<p>Table I summarises where each part stands as of version 0.10.1.</p>
+
+<div class="tcap">TABLE I<br><span class="sc">Project Implementation Status</span></div>
+<table>
+  <tr><th>Component</th><th>Status</th></tr>
+  <tr><td>Requirements</td><td>Defined</td></tr>
+  <tr><td>Desktop app and panel</td><td>Working, released</td></tr>
+  <tr><td>Skill router</td><td>87 of 87 test phrasings</td></tr>
+  <tr><td>Hosted model layer</td><td>Working, tested live</td></tr>
+  <tr><td>Agent loop and critic</td><td>Working on live tasks</td></tr>
+  <tr><td>Self-written tools</td><td>Working, one tool verified</td></tr>
+  <tr><td>Cited research</td><td>Working, tested live</td></tr>
+  <tr><td>Windows installer</td><td>Built and smoke tested</td></tr>
+  <tr><td>Second-PC testing</td><td>In progress</td></tr>
+  <tr><td>Accuracy on hosted model</td><td>Remaining work</td></tr>
+  <tr><td>Page clicking when installed</td><td>Not supported yet</td></tr>
+</table>
+<p>The table reflects what has been run and checked, not just what has been
+written. The second-PC test has already turned up two real bugs, both fixed
+in 0.10.1, and that machine hasn't been re-tested since.</p>
+
+<h2>XIII. Testing and Evaluation</h2>
+<p>A route test sends 87 phrasings through the router without running
+anything. 60 of them are listed in the skills and 27 are deliberately new
+wordings, because a listed phrase always scores a perfect match and proves
+very little. All 87 currently route correctly.</p>
+<div class="eq">
+  <math display="block"><mtext>Routing accuracy</mtext><mo>=</mo>
+  <mfrac><mtext>correctly routed</mtext><mtext>total phrasings</mtext></mfrac></math>
+  <span class="n">(3)</span>
+</div>
+<p>Every installer build is started headless and has to report its version,
+all of its skills, its sprites and a working page extractor, and it has to run
+a test script through its own interpreter. That last check exists because the
+installed app once couldn't run scripts at all. It opened a second copy of
+itself instead.</p>
+<p>Live tasks were checked against independent counts. The assistant reported
+33 Python files in one folder, 487 lines in another and 78.05 KB across 45
+files in a third, and all three matched. For self-written tools the useful
+figure is the speed-up on a repeat request.</p>
+<div class="eq">
+  <math display="block"><mtext>Speed-up</mtext><mo>=</mo>
+  <mfrac><msub><mi>T</mi><mtext>loop</mtext></msub><msub><mi>T</mi><mtext>tool</mtext></msub></mfrac>
+  <mo>=</mo><mfrac><mn>11.6</mn><mn>0.7</mn></mfrac><mo>≈</mo><mn>16.6</mn></math>
+  <span class="n">(4)</span>
+</div>
+<p>What's still missing is a proper accuracy number on the hosted model. The
+local model reached 28 of 30 verified tasks once the critic was fixed, but
+repeated runs on 10 tasks varied from 40 to 90 percent, so a single run says
+little. The plan is to repeat the same task set several times on the hosted
+model and report the spread as well as the average.</p>
+
+<h2>XIV. Conclusion and Future Work</h2>
+<p>Moving to a hosted model fixed the biggest weakness of the local version,
+and self-written tools give the assistant a way to get faster at the things
+each user actually asks for. The next steps are to finish testing on a clean
+machine, measure accuracy properly on the hosted model, support clicking
+through pages from the installed app, and let users share the tools their
+assistant has learned.</p>
+
+</div>
+</body>
+</html>

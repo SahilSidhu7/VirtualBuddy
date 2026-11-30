@@ -180,7 +180,7 @@
         <p>The bar opens in the middle of your screen with the cursor already in it. Type it however you would say it. Esc puts you straight back where you were.</p>
       </div>
       <div class="step">
-        <span class="k">the right five out of 140</span>
+        <span class="k">the right five out of 126</span>
         <b>Match</b>
         <p>Every tool is scored against your sentence, by its wording and by its meaning, and only the best few are handed to the model. That is 63% fewer tokens than showing it everything, and fewer wrong turns.</p>
       </div>
@@ -235,6 +235,8 @@
       <div>
         <div class="note reveal"><b>It shows its work.</b> Reading four sources takes a few seconds, so it tells you which one it is on and how long it has been going. No spinner that could mean anything.</div>
         <div class="note reveal"><b>The browser tier is lazy.</b> Chromium is only downloaded the first time a page genuinely needs it, so a plain install stays small.</div>
+        <div class="note reveal"><b>It keeps itself up to date.</b> It checks for a new version once a day and offers it with an Install button. Right click your buddy to switch to fully automatic or off, or just ask it to "update yourself".</div>
+        <div class="note reveal"><b>Read how it works.</b> The <a href="report/VirtualBuddy-project-report.pdf" class="accent">project report</a> (PDF, 4 pages) covers the design, the testing and the measurements behind the numbers on this page.</div>
         <div class="note reveal"><b>Its tools work elsewhere too.</b> Everything it can do runs as MCP servers, so Claude Desktop or Cursor can use them: point either at <code class="mono">VirtualBuddy.exe --mcp files</code> (or <code class="mono">system</code>, <code class="mono">web</code>, <code class="mono">automation</code>, <code class="mono">library</code>).</div>
         <div class="note reveal"><b>Your data stays put.</b> The file index, your settings, your to-do list and the tools it writes for itself live in <code class="mono">~/.virtualbuddy</code>, in formats you can open yourself. Uninstalling leaves them alone.</div>
         <div class="note reveal"><b>What goes to NVIDIA.</b> Your questions, and what the buddy needs to answer them, are sent to NVIDIA's API. Your files are read and run on your own PC, and a screenshot is only sent when you ask it to look at your screen.</div>
@@ -252,6 +254,7 @@
       <span style="display:flex; gap:1.4rem">
         <a href="https://github.com/SahilSidhu7/VirtualBuddy">GitHub</a>
         <a href="https://github.com/SahilSidhu7/virtualbuddy-skills">Community skills</a>
+        <a href="report/VirtualBuddy-project-report.pdf">Project report</a>
         <a href="https://github.com/SahilSidhu7/VirtualBuddy/issues">Report a bug</a>
       </span>
     </nav>

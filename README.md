@@ -43,6 +43,15 @@ panel, drag it anywhere, right-click for the menu.
 `python run.py --cli` gives you the same thing in a terminal, and
 `python run.py --selftest` checks an install without opening a window.
 
+### Updates
+
+It checks GitHub for a new release when it starts and once a day. Right click
+the buddy and use **Updates: ask / auto / off** to choose: *ask* (the default)
+offers the new version with an Install button, *auto* installs it quietly and
+restarts, *off* never checks. **Check for updates** in the same menu, or asking
+"update yourself", works in every mode. The installer is checked against the
+SHA-256 digest GitHub publishes for it before it runs.
+
 ### Starting with Windows
 
 Tick the box during setup, or right-click your buddy and choose **Start with
@@ -340,6 +349,12 @@ tools/routetest.py   route-only self test (never executes skills)
 tools/tasktest.py    every block's own test, in the sandbox
 vblib.py             `from vblib import ...` for the agent's scripts
 ```
+
+## Project report
+
+[report/virtualbuddy_final_report.pdf](report/virtualbuddy_final_report.pdf)
+(IEEE format, 4 pages) covers the design, the modules, the test results and
+the measurements. The LaTeX source is next to it.
 
 ## Testing
 
