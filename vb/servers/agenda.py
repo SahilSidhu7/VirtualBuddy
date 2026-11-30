@@ -32,7 +32,8 @@ def _slots(text: str) -> dict:
 
 @skill(
     "schedule_task",
-    "Run something automatically at a set time, every day or every few hours",
+    "Run a whole request automatically later (research, a report, a check) "
+    "daily at a time or every few hours; daily is 'HH:MM'. Not for reminders",
     ["schedule", "every morning at 9", "run this daily", "remind me every 2 hours",
      "do this every day at", "set up a recurring job", "run it automatically"],
     slots=_slots, danger=True, tags=["agenda"],

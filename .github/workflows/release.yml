@@ -22,7 +22,7 @@ on:
       version:
         description: "Version to build (no leading v)"
         required: true
-        default: "0.12.1"
+        default: "0.13.0"
 
 permissions:
   contents: write
@@ -56,6 +56,9 @@ jobs:
 
       - name: Check routing before shipping anything
         run: python tools/routetest.py
+
+      - name: Check how the decider reads model replies
+        run: python tools/decidertest.py
 
       # Every library block's own test, against temp files and a headless
       # browser. Ones needing a desktop, speakers or Wi-Fi are skipped here.

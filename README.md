@@ -177,6 +177,20 @@ Override with `work_models`, `fast_models`, `vision_model`, `embed_model` in
 Without a key you can still run everything local (files, processes, the file
 graph), but web answers degrade to scraped page text, and the buddy says so.
 
+## How it decides
+
+The router scores every skill against the sentence in under a millisecond,
+then **one quick model call** (fast tier, reasoning off, about 0.7s) sees the
+top candidates plus the general ones (web search, research, open a site, open
+an app) and picks what you meant, filling in real arguments: "open youtube" is
+`https://www.youtube.com` in your default browser, "open youtube and github
+tabs" is two tabs, "what's the weather in delhi" is a web search, a general
+question is answered directly, and anything with several steps goes to the
+agent. Apps are found through Windows' own app list, so Store apps like
+WhatsApp and Spotify open, with the web version as a fallback. If the call is
+slow or fails, the router's choice stands. Turn it off with
+`"smart_routing": false`. `tools/decidertest.py` checks how replies are read.
+
 ## Projects, sessions and long tasks
 
 **It keeps the conversation** until you say "new session" — across restarts
@@ -360,6 +374,7 @@ vb/
   registry.py   the @skill decorator and discovery
   slots.py      pulling arguments out of a sentence
   agent.py      route, confirm, run
+  decider.py    the quick model call that picks a skill and its arguments
   provider.py   NVIDIA API client: model chains, embeddings, vision
   llm.py        one-shot questions on top of it
   forge.py      proposes, tests and (on Save) keeps new blocks

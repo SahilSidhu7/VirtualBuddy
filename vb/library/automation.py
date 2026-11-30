@@ -37,8 +37,8 @@ def schedule_request(request: str, daily: str = "", every_hours: int = 0,
 
 
 def remind_me(text: str, at: str = "", daily: str = "") -> str:
-    """A notification with `text`, once at "2026-12-01 14:30" or daily at
-    "09:00". Returns the job name."""
+    """Remind the user with a notification: once at "2026-12-01 14:30", or
+    daily at "09:00". `text` is what to remind them of. Returns the job name."""
     return schedule_request(f"remind: {text}", daily=daily, once_at=at,
                             name="remind-" + uuid.uuid4().hex[:6])
 

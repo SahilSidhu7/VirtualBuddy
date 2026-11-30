@@ -255,6 +255,16 @@ class Agent:
             self.last = turn
             return turn
 
+        # The decider: the fast model reads the request with the router's best
+        # candidates in front of it and picks one with its arguments filled
+        # in, or hands the job to the loop, or answers a plain question. It
+        # is why "open youtube" opens youtube.com instead of searching for
+        # the word. If it fails, the router's own choice below stands.
+        if not followup and config.get("smart_routing", True) and loop.available()[0]:
+            decided = self._decide(turn, prompt, on_progress)
+            if decided:
+                return decided
+
         # A tool the buddy wrote for exactly this job: one model call to read
         # the arguments and one script, instead of the whole loop. It runs
         # without asking unless it can change something.
@@ -319,6 +329,50 @@ class Agent:
                      and top.score >= AUTO_THRESHOLD
                      and not top.skill.danger)
         turn.pending = top
+        self.last = turn
+        return turn
+
+    def _decide(self, turn: Turn, prompt: str, on_progress=None) -> Turn | None:
+        """Ask the decider; turn its answer into a Turn, or None to fall back."""
+        from vb import decider
+        candidates = self.router.rank(prompt, top=decider.CANDIDATES, slots=False)
+        try:
+            decision = decider.decide(prompt, candidates, self.history)
+        except Exception:
+            decision = None
+        if not decision:
+            return None
+        if decision.action == "loop":
+            turn.task, turn.auto = True, config.get("mode") == "auto"
+        elif decision.action == "answer":
+            turn.result = Result(text=decision.text)
+            self._remember(prompt, turn.result)
+        else:
+            chosen = next((m for m in candidates if m.skill.name == decision.skill), None)
+            if chosen is None:
+                # One of the always-offered skills (web_search, open_site…)
+                # that the router had not ranked.
+                from vb.registry import get
+                skill = get(decision.skill)
+                if not skill:
+                    return None
+                chosen = Match(skill=skill, score=0.0, slots={})
+            args = dict(decision.args)
+            required = (chosen.skill.schema or {}).get("required") or []
+            if not args or any(r not in args for r in required):
+                # The model left out what the skill needs; let the skill's own
+                # extraction read the request, and keep what the model gave.
+                try:
+                    args = {**(chosen.skill.extract(prompt) or {}), **args}
+                except Exception:
+                    pass
+            # The model's arguments, and a score that reflects it chose this.
+            match = Match(skill=chosen.skill, score=max(chosen.score, AUTO_THRESHOLD),
+                          slots=args)
+            turn.matches = [match] + [m for m in turn.matches
+                                      if m.skill.name != match.skill.name][:2]
+            turn.pending = match
+            turn.auto = config.get("mode") == "auto" and not match.skill.danger
         self.last = turn
         return turn
 
