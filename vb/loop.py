@@ -36,8 +36,17 @@ from vb import (backends, config, critic, forge, learning, memory, progress, san
                 tools, traces)
 from vb.registry import Result
 
-MAX_STEPS = 12               # a hard stop, not a target
-MAX_SECONDS = 300
+# Room for real work: scaffolding a project or researching and writing a
+# paper is twenty-odd steps. At 12 steps and 5 minutes those stopped half way,
+# and the critic's retry then got half of that again. A run that does stop
+# is parked in the session and resumes with "continue" (see `park`).
+MAX_STEPS = 30               # a hard stop, not a target
+# Tools that only look. They may repeat (checking after a change); everything
+# else changing something resets the repeat guard.
+READ_ONLY = {"read_file", "list_dir", "search_code", "check_background", "recall",
+             "search_tools", "page_text", "browser_tabs", "list_files", "read_text",
+             "folder_size", "whats_in", "find_file"}
+MAX_SECONDS = 900
 ESCALATE_AFTER = 2           # consecutive bad turns before paying for a better model
 OBSERVATION_CHARS = 4000
 
@@ -70,6 +79,19 @@ How to work:
   what they now mean from that context, then go and get it with a tool. A short
   follow-up is still a fresh request: answer it with new information, never by
   restating an earlier answer.
+
+Working on projects and code:
+- When the user names a folder or project to work in, call use_folder first.
+  Everything after that runs there, and relative paths are relative to it.
+- Scaffold with the real tools: `npm create vite@latest app -- --template
+  react` (add `--yes` style flags so nothing waits for input), `npx`,
+  `pip`, `git init`. run_shell waits for the command to finish; use
+  run_background for dev servers and watchers, then check_background.
+- Read before you change: list_dir, search_code, read_file with line ranges.
+  Change existing files with edit_file, not by rewriting them whole.
+- After changing code, run the build or the tests and read the output.
+- Write documents (reports, papers, READMEs) as Markdown files in the working
+  folder unless asked otherwise, and say where they are.
 
 What you must not do:
 - Do not sign in to anything, fill in an application, buy anything or pay.
@@ -118,6 +140,9 @@ class Outcome:
     seconds: float = 0.0
     escalated: bool = False
     learned: str = ""          # title of the skill this run taught itself
+    stopped: bool = False      # ran out of steps or time before finishing
+    messages: list = field(default_factory=list, repr=False)   # for "continue"
+    offered: list = field(default_factory=list, repr=False)
     prompt_tokens: int = 0     # summed over every model turn of the run
     # True when the answer was assembled by the harness from a step's output
     # rather than written by the model. The user should not care; a training
@@ -128,6 +153,9 @@ class Outcome:
     def as_result(self) -> Result:
         detail = " ".join(x for x in (self.note, self.verdict.summary
                                       if self.verdict else "") if x)
+        if self.stopped:
+            detail = (f"{detail} I kept everything done so far — say "
+                      "“continue” (or press Continue) to carry on.").strip()
         return Result(ok=self.ok, text=self.answer or "I could not finish that.",
                       detail=detail.strip(), data=self)
 
@@ -149,11 +177,17 @@ def _needs_approval(tool: tools.Tool, args: dict) -> str:
         if verdict.action == "confirm":
             return verdict.reason
         return ""
-    if tool.name == "write_file":
+    if tool.name in ("write_file", "edit_file"):
         target = str(args.get("path", ""))
-        if sandbox.inside_workspace(target):
+        if sandbox.writable(target):
             return ""
-        return f"writes to {target}, outside its workspace"
+        return f"writes to {target}, outside the working folder"
+    if tool.name == "run_background":
+        verdict = sandbox.classify(str(args.get("command", "")),
+                                   cwd=str(sandbox.base()))
+        if verdict.action == "deny":
+            return f"REFUSED: {verdict.reason}"
+        return verdict.reason if verdict.action == "confirm" else ""
     if tool.danger:
         return f"{tool.name} cannot be undone"
     return ""
@@ -250,7 +284,9 @@ def _conversation(history: list[dict] | None) -> list[dict]:
     return out[-(HISTORY_MESSAGES):]
 
 
-HISTORY_MESSAGES = 12          # six exchanges, matching the Agent's own cap
+# The session keeps 40 messages plus a summary of anything older (`vb.session`),
+# and all of that is the context a follow-up needs.
+HISTORY_MESSAGES = 42
 
 
 def run(request: str, *, approve: ApprovalFn | None = None,
@@ -258,6 +294,7 @@ def run(request: str, *, approve: ApprovalFn | None = None,
         deadline: float | None = None, start_tier: str = "work",
         only_tools: list[str] | None = None,
         history: list[dict] | None = None,
+        resume: dict | None = None,
         _record_episode: bool = True) -> Outcome:
     """Work on a request until it is done, refused, or out of budget.
 
@@ -266,6 +303,8 @@ def run(request: str, *, approve: ApprovalFn | None = None,
     """
     started = time.time()
     deadline = deadline or (started + MAX_SECONDS)
+    if resume:
+        request = resume.get("request") or request
     outcome = Outcome(request=request)
 
     # Two kinds of recall, and the order matters. Learned procedures are
@@ -273,7 +312,7 @@ def run(request: str, *, approve: ApprovalFn | None = None,
     # request; remembered facts are background and go first.
     known = memory.context_for(request)
     procedure = learning.context_for(request)
-    system = SYSTEM + (f"\n\n{known}" if known else "") \
+    system = SYSTEM + _whereabouts() + (f"\n\n{known}" if known else "") \
                     + (f"\n\n{procedure}" if procedure else "") \
                     + _blocks_for(request)
     # Not every tool, only the ones this request scored against. See
@@ -296,6 +335,20 @@ def run(request: str, *, approve: ApprovalFn | None = None,
     messages = [{"role": "system", "content": system},
                 *prior,
                 {"role": "user", "content": request}]
+    if resume:
+        # Picking up a parked task: its whole transcript so far, then a nudge.
+        # The tools it had loaded come back too, or its own earlier calls
+        # would name tools that are no longer offered.
+        messages = [{"role": "system", "content": system},
+                    *resume.get("messages", []),
+                    {"role": "user", "content":
+                     "Continue the task from where you stopped. Do not redo "
+                     "steps that already worked; carry on with what is left, "
+                     "then call finish with the complete answer."}]
+        for name in resume.get("offered", []):
+            if name not in offered and tools.get(name):
+                offered.append(name)
+        schemas = tools.schemas(offered)
 
     # Starting on a tier that cannot answer is not a slow start, it is a dead
     # one: the first call fails, the loop breaks, and escalation — which only
@@ -320,10 +373,12 @@ def run(request: str, *, approve: ApprovalFn | None = None,
         turns += 1
         if turns > max_turns:
             outcome.note = f"Gave up after {turns} turns without finishing."
+            outcome.stopped = True
             break
         left = deadline - time.time()
         if left <= 0:
             outcome.note = f"Ran out of time after {time.time() - started:.0f}s."
+            outcome.stopped = True
             break
 
         # Never wait longer than the budget has left: a 240s call started with
@@ -369,7 +424,10 @@ def run(request: str, *, approve: ApprovalFn | None = None,
         # The whole history, not just the last turn. An identical call made
         # five steps ago has its result sitting in the transcript already, and
         # a small model that circles back to it will keep circling.
-        if _signature(call) in seen:
+        # Reads are exempt: reading a file again after editing it is checking
+        # the work, not circling. Refusing it once sent a model round the
+        # same read_file 54 times, until the turn limit ended the task.
+        if _signature(call) in seen and call.name not in READ_ONLY:
             bad_turns += 1
             messages.append({"role": "user", "content":
                              f"You already ran {call.name} with those arguments and "
@@ -420,6 +478,11 @@ def run(request: str, *, approve: ApprovalFn | None = None,
         step_no += 1
         step = _dispatch(call, approve, step_no, offered)
         outcome.steps.append(step)
+        # Anything that can change the world makes earlier observations stale,
+        # so the same call is no longer a repeat — running the build again
+        # after fixing the code is the point.
+        if call.name not in READ_ONLY:
+            seen.clear()
         # Tool search: what it found becomes callable from the next turn. The
         # schemas go on the end of the list, so everything before them — and
         # the provider's cached prompt prefix — stays the same.
@@ -452,6 +515,9 @@ def run(request: str, *, approve: ApprovalFn | None = None,
 
     else:
         outcome.note = f"Stopped after {max_steps} steps."
+        outcome.stopped = True
+    outcome.messages = messages[1:]           # everything but the system prompt
+    outcome.offered = list(offered)
 
     if not outcome.answer and outcome.steps:
         outcome.answer = _fallback_answer(outcome)
@@ -477,7 +543,10 @@ def run(request: str, *, approve: ApprovalFn | None = None,
                 f"That was rejected because: {outcome.verdict.summary}\n"
                 f"Do not repeat the steps that already worked — use what they "
                 f"returned. Fix what went wrong and give the real answer.",
-                approve=approve, max_steps=max(4, max_steps // 2),
+                # The rest of the budget, not half of it: half was how a
+                # research paper ended "Stopped after 6 steps" with nothing
+                # to show and no way to go on.
+                approve=approve, max_steps=max(6, max_steps - step_no),
                 allow_critic=False, deadline=deadline, _record_episode=False)
             if second.answer:
                 second.request = request
@@ -491,8 +560,37 @@ def run(request: str, *, approve: ApprovalFn | None = None,
                 outcome = second
 
     if _record_episode:
+        park(outcome)
         _after(outcome, system, offered)
     return outcome
+
+
+def park(outcome: "Outcome") -> None:
+    """Keep a run that stopped short so "continue" can resume it; forget the
+    parked one once a run finishes properly."""
+    from vb import session
+    try:
+        if outcome.stopped and outcome.messages:
+            session.park({"request": outcome.request, "messages": outcome.messages,
+                          "offered": outcome.offered, "steps": len(outcome.steps),
+                          "note": outcome.note, "at": time.time()})
+        elif outcome.ok and outcome.answer:
+            session.park(None)
+    except Exception:
+        pass
+
+
+def _whereabouts() -> str:
+    """The date and the working folder, so "this folder", "the project" and
+    relative paths mean something."""
+    from vb import session
+    chosen = session.chosen_cwd()
+    where = (f"The working folder is {chosen}; commands and relative paths run "
+             "there." if chosen else
+             f"No working folder is chosen; you are working across the whole PC "
+             f"from {session.cwd()}. Use full paths, and call use_folder when the "
+             "user names a folder or project to work in.")
+    return f"\n\nToday is {time.strftime('%A %d %B %Y')}. {where}"
 
 
 def _blocks_for(request: str, k: int = 8) -> str:

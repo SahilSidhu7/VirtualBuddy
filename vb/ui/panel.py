@@ -638,8 +638,20 @@ class Panel(tk.Toplevel):
             self.show_result(res, took=time.monotonic() - started)
             self.on_state("talk")
             self.after(1800, lambda: self.on_state("idle"))
+            if out and out.stopped:
+                # Ran out of steps or time: everything so far is parked in the
+                # session; one click carries on from there.
+                self.offer(f"I stopped after {len(out.steps)} steps without "
+                           "finishing. Everything so far is kept.",
+                           "Continue", "Leave it", self._continue_soon,
+                           working="Continuing…")
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _continue_soon(self) -> str:
+        self.after(0, lambda: (self.entry.delete(0, "end"),
+                               self.entry.insert(0, "continue"), self.submit()))
+        return "Continuing…"
 
     def run_plan(self):
         """Run every step of the plan, in order."""
@@ -706,7 +718,12 @@ class Panel(tk.Toplevel):
         state = llm.status()
         mode = "runs matches straight away" if config.get("mode") == "auto" \
             else "asks before running"
-        self.foot.configure(text=f"{mode}  ·  {state['message']}")
+        # Where commands will run, so "the project" is never a guess.
+        from pathlib import Path as _P
+        from vb import session
+        chosen = session.chosen_cwd()
+        where = f"in {_P(chosen).name}" if chosen else "whole PC"
+        self.foot.configure(text=f"{where}  ·  {mode}  ·  {state['message']}")
 
     # -- theming ---------------------------------------------------------
     def restyle(self, t: Theme):

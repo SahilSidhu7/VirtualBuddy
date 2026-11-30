@@ -35,7 +35,12 @@ DEFAULTS = {
     # programmatic driving anyway. The stated goal was zero cost per task, so
     # the tier that breaks that promise is opt-in.
     "use_claude_code": False,
-    "agent_max_steps": 12,
+    "agent_max_steps": 12,     # superseded by task_steps (kept for old configs)
+    # How long one request may run before it parks itself for "continue".
+    # New keys rather than a new default: every existing config.json has
+    # agent_max_steps: 12 written into it, so a changed default never arrives.
+    "task_steps": 30,
+    "task_minutes": 15,
     # After a task the buddy writes itself a note on how it did it, and reads
     # it back next time. "auto" writes them, "off" does not. The notes are
     # plain markdown in the data folder — readable, editable, deletable.

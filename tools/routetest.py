@@ -134,6 +134,10 @@ UNSEEN = [
     ("are there any updates", "check_for_updates"),
     ("upgrade virtualbuddy to the newest version", "update_yourself"),
     ("i want updates to install automatically", "set_update_mode"),
+    # Sessions and the working folder (v0.12).
+    ("let's start a brand new session", "new_session"),
+    ("work in C:/Users/sam/dev/shop", "work_in_folder"),
+    ("which folder are we working in", "where_are_we"),
 ]
 
 

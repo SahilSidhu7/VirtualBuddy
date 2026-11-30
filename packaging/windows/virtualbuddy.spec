@@ -26,7 +26,7 @@ a = Analysis(
     # calendar, no browser control and no eyes.
     hiddenimports=[
         "vb.skills.claudework", "vb.claudecode", "vb.skills.forging",
-        "vb.skills.seeing", "vb.skills.work", "vb.skills.updates",
+        "vb.skills.seeing", "vb.skills.work", "vb.skills.updates", "vb.skills.session_skills", "vb.session",
         # The MCP servers, started as `VirtualBuddy.exe --mcp <name>`.
         "vb.mcpserver", "vb.servers", "vb.servers.__main__",
         "vb.servers.agenda", "vb.servers.apps", "vb.servers.browsing",

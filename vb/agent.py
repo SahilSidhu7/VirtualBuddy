@@ -17,12 +17,13 @@ path keeps as much traffic off it as possible.
 """
 from __future__ import annotations
 
+import os
 import re
 import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from vb import config, forge, loop, mcp, planner, progress, testlog
+from vb import config, forge, loop, mcp, planner, progress, session, testlog
 from vb.planner import Plan
 from vb.registry import Result
 from vb.router import AUTO_THRESHOLD, Match, Router
@@ -45,7 +46,11 @@ SECOND_VERB = (r"open|search|research|add|create|read|find|show|list|kill|start|
 MULTI_STEP = re.compile(
     rf"\b(and then|then also|after that|and also)\b"
     rf"|\band\b\s+(?:{SECOND_VERB})\b"
-    rf"|,\s*(?:then\s+)?(?:{SECOND_VERB})\b", re.I)
+    rf"|,\s*(?:then\s+)?(?:{SECOND_VERB})\b"
+    # "…, then count.txt with …": a comma or semicolon before "then" is a
+    # sequence whatever word follows. Without this a three-step request went
+    # to a single file skill and did only the first.
+    rf"|[,;]\s*then\b", re.I)
 
 
 def _looks_multi_step(prompt: str) -> bool:
@@ -76,6 +81,7 @@ class Turn:
     plan: "Plan | None" = None   # a multi-step answer, when one skill will not do
     task: bool = False        # this one needs the agent loop, not a single skill
     outcome: "loop.Outcome | None" = None
+    resume: dict | None = None   # a parked task this turn continues
 
     @property
     def needs_confirm(self) -> bool:
@@ -110,6 +116,56 @@ _FOLLOWUP = re.compile(
     re.I)
 
 
+# "continue" after a task stopped short picks it up where it stopped.
+_CONTINUE = re.compile(r"^\s*(continue|keep going|carry on|go on|resume|finish it|"
+                       r"finish (the|that) task|continue (the|that) task|do the rest)"
+                       r"\b[\s.!]*$", re.I)
+
+
+_BUILD = re.compile(
+    r"\b(create|build|make|scaffold|set up|setup|start|write|code|develop|add|implement|"
+    r"refactor|fix|debug|deploy)\b.{0,60}?"
+    r"\b(project|app|application|website|web ?site|landing page|api|backend|frontend|"
+    r"server|component|page|endpoint|script|cli|bot|extension|feature|bug|tests?|"
+    r"repo|database schema|research paper|paper|report|essay|readme|docs)\b"
+    r"|\b(react|next\.?js|vue|svelte|vite|node|express|django|flask|fastapi|"
+    r"typescript|tailwind|electron|flutter)\b", re.I)
+
+
+def _looks_like_build(prompt: str) -> bool:
+    return bool(_BUILD.search(prompt))
+
+
+_FOLDER = re.compile(r"[A-Za-z]:[\\/][^\"'<>|\n]*|~[\\/][^\"'<>|\n]*", re.I)
+# Where a path in a sentence ends: punctuation followed by a space, or a word
+# that starts the rest of the sentence. Spaces alone do not end it — folder
+# names like "C:/Users/Sahil Sidhu/dev" have them.
+_PATH_END = re.compile(r"[,;:!?](?:\s|$)|\.(?:\s|$)|\s+(?:folder|directory|and|then|with|"
+                       r"called|named|using|to|for|create|write|make|build|add|put|"
+                       r"save|run|that|which)\b", re.I)
+
+
+def _named_folder(prompt: str) -> str:
+    """The absolute folder a build request names, '' if none. A path to a
+    file (it has an extension) means the folder it is in."""
+    found = _FOLDER.search(prompt)
+    if not found:
+        return ""
+    path = found.group(0)
+    end = _PATH_END.search(path)
+    path = (path[:end.start()] if end else path).strip().rstrip("\\/.,")
+    from pathlib import Path as _P
+    p = _P(os.path.expanduser(path))
+    return str(p.parent if p.suffix and not p.is_dir() else p)
+
+
+def _budget() -> dict:
+    """Steps and wall clock for one request, from config."""
+    steps = int(config.get("task_steps") or loop.MAX_STEPS)
+    minutes = float(config.get("task_minutes") or loop.MAX_SECONDS / 60)
+    return {"max_steps": steps, "deadline": time.time() + minutes * 60}
+
+
 def _looks_like_followup(prompt: str) -> bool:
     # Long sentences carry their own subject; the short ones are the ones that
     # lean on what came before. The length guard stops "and then generate a
@@ -119,37 +175,55 @@ def _looks_like_followup(prompt: str) -> bool:
 
 
 class Agent:
-    def __init__(self, router: Router | None = None):
+    def __init__(self, router: Router | None = None, persist: bool = True):
         self.router = router or Router()
         self.last: Turn | None = None
-        # The conversation so far, as chat messages. In memory only: this is
-        # the thread of one sitting, not a fact worth keeping between runs, and
-        # writing it to disk would be the wrong kind of permanence.
-        self.history: list[dict] = []
+        # The conversation. The desktop's is kept on disk (`vb.session`) until
+        # the user asks for a new one: "the project" an hour later, or after
+        # a restart, should still mean the same project. An Agent built with
+        # persist=False keeps its own, in memory.
+        self.persist = persist
+        self._history: list[dict] = []
         # A block saved in the background has to become routable without a
         # restart, or "faster next time" would mean "faster next launch".
         mcp.on_change(self.router._build)
 
+    @property
+    def history(self) -> list[dict]:
+        return session.history() if self.persist else list(self._history)
+
     def _remember(self, prompt: str, result: "Result | None") -> None:
-        """Add one completed exchange to the running history."""
+        """Add one completed exchange to the conversation."""
         if not result or not (result.text or "").strip():
             return
+        if self.persist:
+            session.remember(prompt, result.text)
+            return
         answer = " ".join(result.text.split())[:HISTORY_ANSWER_CHARS]
-        self.history.append({"role": "user", "content": prompt})
-        self.history.append({"role": "assistant", "content": answer})
+        self._history += [{"role": "user", "content": prompt},
+                          {"role": "assistant", "content": answer}]
         # Kept in whole exchanges, so a truncation never leaves a dangling
         # question with no answer or an answer with no question.
-        extra = len(self.history) - HISTORY_TURNS * 2
+        extra = len(self._history) - HISTORY_TURNS * 2
         if extra > 0:
-            self.history = self.history[extra:]
+            self._history = self._history[extra:]
 
     def forget_conversation(self) -> None:
-        """Drop the running history — a fresh start without a restart."""
-        self.history = []
+        """A new session: conversation, working folder, unfinished task."""
+        if self.persist:
+            session.new()
+        self._history = []
 
     # -- routing ---------------------------------------------------------
     def handle(self, prompt: str, on_progress=None) -> Turn:
         turn = Turn(prompt=prompt, matches=self.router.rank(prompt, top=3))
+
+        parked = session.unfinished() if self.persist else None
+        if parked and _CONTINUE.match(prompt):
+            turn.task, turn.resume, turn.auto = True, parked, True
+            turn.matches = []
+            self.last = turn
+            return turn
 
         # One skill is the common case. When nothing matches well, or the
         # sentence asks for two things, hand it to the planner instead of
@@ -164,6 +238,22 @@ class Agent:
         # runs a skill with no memory of the conversation — "delete the first
         # one" would match delete_file and then have nothing to delete.
         followup = bool(self.history) and _looks_like_followup(prompt)
+
+        # Building something is never one skill. "Create a react project
+        # called shop in C:/dev" matched make_folder and made an empty folder;
+        # a coding or writing job goes to the loop, which can scaffold, edit,
+        # build and check its work.
+        if _looks_like_build(prompt) and loop.available()[0]:
+            turn.task, turn.auto = True, config.get("mode") == "auto"
+            # A folder named in the request becomes the working folder before
+            # the loop starts. Asked to call use_folder, the model mostly
+            # cd'ed in each command instead, so the session never learned
+            # where the project was and every later edit asked permission.
+            folder = _named_folder(prompt)
+            if folder and self.persist:
+                session.set_cwd(folder)
+            self.last = turn
+            return turn
 
         # A tool the buddy wrote for exactly this job: one model call to read
         # the arguments and one script, instead of the whole loop. It runs
@@ -254,9 +344,7 @@ class Agent:
             # three of them and it is retired.
             with progress.listening(on_progress):
                 progress.say("My shortcut did not work — working it out properly…")
-                outcome = loop.run(question, history=self.history,
-                                   max_steps=int(config.get("agent_max_steps")
-                                                 or loop.MAX_STEPS))
+                outcome = loop.run(question, history=self.history, **_budget())
             out = outcome.as_result()
         # The fast path answers most requests, and until now it recorded
         # nothing at all — so a testing session showed only the questions that
@@ -307,9 +395,8 @@ class Agent:
         """
         with progress.listening(on_progress):
             outcome = loop.run(turn.prompt, approve=approve,
-                               history=self.history,
-                               max_steps=int(config.get("agent_max_steps")
-                                             or loop.MAX_STEPS))
+                               history=self.history, resume=turn.resume,
+                               **_budget())
         turn.outcome = outcome
         turn.result = outcome.as_result()
         self.last = turn

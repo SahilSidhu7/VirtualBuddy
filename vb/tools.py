@@ -13,6 +13,8 @@ list stays short instead of growing to sixty entries.
 """
 from __future__ import annotations
 
+import os
+
 import inspect
 import threading
 from dataclasses import dataclass, field
@@ -105,11 +107,17 @@ def _from_skill(skill) -> Tool | None:
 
 
 # -------------------------------------------------------------- primitives
-def _tool_read_file(path: str, max_chars: int = 4000) -> Result:
-    """Read a text file."""
-    target = Path(path).expanduser()
-    if not target.is_absolute():
-        target = sandbox.workspace() / target
+def _where(path: str) -> Path:
+    """A path the model gave: absolute as is, relative to the working folder."""
+    target = Path(str(path or "").strip().strip('"')).expanduser()
+    return target if target.is_absolute() else sandbox.base() / target
+
+
+def _tool_read_file(path: str, max_chars: int = 4000, start_line: int = 0,
+                    end_line: int = 0) -> Result:
+    """Read a text file. For code, pass start_line/end_line to read just that
+    part (lines are numbered in the output, so edit_file can quote them)."""
+    target = _where(path)
     if not target.exists():
         return Result.fail(f"There is no file at {target}.")
     if target.is_dir():
@@ -118,6 +126,13 @@ def _tool_read_file(path: str, max_chars: int = 4000) -> Result:
         text = target.read_text("utf-8", errors="replace")
     except OSError as exc:
         return Result.fail(f"Could not read {target}: {exc}")
+    if start_line or end_line:
+        lines = text.splitlines()
+        lo = max(1, int(start_line or 1))
+        hi = min(len(lines), int(end_line or len(lines)))
+        body = "\n".join(f"{n:5} {lines[n - 1]}" for n in range(lo, hi + 1))
+        return Result(text=f"{target} lines {lo}-{hi} of {len(lines)}\n{body}",
+                      data={"path": str(target), "lines": len(lines)})
     cut = int(max_chars or 4000)
     clipped = text[:cut]
     note = "" if len(text) <= cut else f"\n… [{len(text) - cut} more characters]"
@@ -126,14 +141,12 @@ def _tool_read_file(path: str, max_chars: int = 4000) -> Result:
 
 def _tool_write_file(path: str, content: str) -> Result:
     """Write a text file, replacing what is there."""
-    target = Path(path).expanduser()
-    if not target.is_absolute():
-        target = sandbox.workspace() / target
-    if not sandbox.inside_workspace(target) and not _approved("write_file"):
-        # Outside its own folder the agent is editing the user's things. The
-        # loop sets this flag only after the user has said yes.
+    target = _where(path)
+    if not sandbox.writable(target) and not _approved("write_file"):
+        # Outside its own folder and the working folder the agent is editing
+        # the user's things. The loop sets this flag only after a yes.
         return Result.fail(
-            f"Writing to {target} is outside the workspace and needs approval.")
+            f"Writing to {target} is outside the working folder and needs approval.")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content or "", "utf-8")
@@ -144,9 +157,7 @@ def _tool_write_file(path: str, content: str) -> Result:
 
 def _tool_list_dir(path: str = "") -> Result:
     """List what is in a folder."""
-    target = Path(path).expanduser() if path else sandbox.workspace()
-    if not target.is_absolute():
-        target = sandbox.workspace() / target
+    target = _where(path) if path else sandbox.base()
     if not target.is_dir():
         return Result.fail(f"{target} is not a folder.")
     try:
@@ -167,8 +178,9 @@ The one argument is `code`, the whole script as text. Rules that matter:
   pathlib, json, re.
 - Write real multi-line code with newlines and indentation. Do not squeeze a
   for loop and an if onto one line with semicolons; that is a syntax error.
-- It runs in a scratch folder, not where your files are, so always use full
-  absolute paths.
+- It runs in the working folder, so relative paths are relative to it; use
+  full paths for anything elsewhere.
+- Library blocks are importable: `from vblib import list_files, read_text`.
 - Only what you print comes back. Print the answer.
 
 Example of the shape:
@@ -214,10 +226,150 @@ _tool_run_python.__doc__ = PYTHON_HELP
 
 
 def _tool_run_shell(command: str) -> Result:
-    """Run one shell command (PowerShell on Windows)."""
+    """Run one shell command (PowerShell on Windows) and wait for it to
+    finish. Dev servers and watchers are started in the background instead."""
     from vb import executors
+    if sandbox.long_running(command):
+        # It would never return: run it in the background and say so.
+        started = _tool_run_background(command)
+        started.text = ("That command keeps running (a server or watcher), so it "
+                        "was started in the background — use check_background "
+                        "to read its output.\n" + started.text)
+        return started
     run = executors.run_shell(command, approved=_approved("run_shell"))
     return Result(ok=run.ok, text=run.as_observation(), data=run)
+
+
+def _tool_edit_file(path: str, old: str, new: str) -> Result:
+    """Change part of a file: replace the exact text `old` with `new`. `old`
+    must appear exactly once — include a few surrounding lines to make it
+    unique. Prefer this over write_file for changing existing code."""
+    target = _where(path)
+    if not target.is_file():
+        return Result.fail(f"There is no file at {target}.")
+    if not sandbox.writable(target) and not _approved("edit_file"):
+        return Result.fail(f"Editing {target} is outside the working folder "
+                           "and needs approval.")
+    text = target.read_text("utf-8", errors="replace")
+    count = text.count(old or "\0")
+    if count != 1:
+        return Result.fail(f"`old` appears {count} times in {target.name}; it must "
+                           "appear exactly once. Read the file and quote more lines.")
+    target.write_text(text.replace(old, new, 1), "utf-8")
+    line = text[:text.index(old)].count("\n") + 1
+    return Result(text=f"Edited {target} at line {line}.")
+
+
+def _tool_search_code(pattern: str, path: str = "", glob: str = "*",
+                      max_results: int = 60) -> Result:
+    """Search files under a folder (the working folder by default) for a
+    regular expression. Skips node_modules, .git, venvs and build output.
+    Returns path:line: text for each match."""
+    import fnmatch as _fn
+    import re as _re
+    root = _where(path) if path else sandbox.base()
+    try:
+        rx = _re.compile(pattern, _re.I)
+    except _re.error as exc:
+        return Result.fail(f"Bad pattern: {exc}")
+    skip = {"node_modules", ".git", ".venv", "venv", "__pycache__", "dist", "build",
+            ".next", ".cache", "target"}
+    hits = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in skip and not d.startswith(".")]
+        for name in files:
+            if not _fn.fnmatch(name, glob):
+                continue
+            full = Path(folder) / name
+            try:
+                if full.stat().st_size > 2_000_000:
+                    continue
+                for n, line in enumerate(full.read_text("utf-8", errors="ignore").splitlines(), 1):
+                    if rx.search(line):
+                        hits.append(f"{full.relative_to(root)}:{n}: {line.strip()[:160]}")
+                        if len(hits) >= max_results:
+                            return Result(text="\n".join(hits) + "\n… (more matches)")
+            except OSError:
+                continue
+    return Result(text="\n".join(hits) or f"No match for {pattern!r} under {root}.")
+
+
+_background: dict[str, dict] = {}
+
+
+def stop_background() -> int:
+    """Stop every background job and what it started. Called when the app
+    exits, so a dev server the agent started does not outlive the buddy."""
+    import subprocess as _sp
+    stopped = 0
+    for job in _background.values():
+        proc = job["proc"]
+        if proc.poll() is None:
+            if os.name == "nt":
+                _sp.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                        capture_output=True, creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
+            else:
+                proc.kill()
+            stopped += 1
+    return stopped
+
+
+import atexit as _atexit  # noqa: E402
+_atexit.register(stop_background)
+
+
+def _tool_run_background(command: str, name: str = "") -> Result:
+    """Start a long-running command (a dev server, a watch build) in the
+    working folder without waiting for it. Use check_background to read its
+    output. Use run_shell for commands that finish."""
+    import subprocess as _sp
+    import uuid as _uuid
+    verdict = sandbox.classify(command, cwd=str(sandbox.base()))
+    if verdict.blocked or (verdict.action == "confirm" and not _approved("run_background")):
+        return Result.fail(f"Needs approval first: this {verdict.reason}.")
+    key = name or _uuid.uuid4().hex[:6]
+    log = sandbox.workspace() / f"bg_{key}.log"
+    fh = open(log, "w", encoding="utf-8", errors="replace")
+    argv = (["powershell", "-NoProfile", "-NonInteractive", "-Command", command]
+            if os.name == "nt" else ["/bin/sh", "-c", command])
+    proc = _sp.Popen(argv, cwd=str(sandbox.base()), stdout=fh, stderr=_sp.STDOUT,
+                     creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
+    _background[key] = {"proc": proc, "log": log, "command": command}
+    import time as _time
+    _time.sleep(4)
+    head = log.read_text("utf-8", errors="replace")[-1500:]
+    state = "still running" if proc.poll() is None else f"exited ({proc.returncode})"
+    return Result(text=f"Started {key!r} ({state}). First output:\n{head or '(none yet)'}")
+
+
+def _tool_check_background(name: str = "", stop: bool = False) -> Result:
+    """Read the latest output of a background command, or stop it."""
+    if not _background:
+        return Result(text="Nothing is running in the background.")
+    key = name or list(_background)[-1]
+    job = _background.get(key)
+    if not job:
+        return Result.fail(f"No background job {key!r}. Running: {', '.join(_background)}")
+    if stop and job["proc"].poll() is None:
+        job["proc"].terminate()
+    tail = job["log"].read_text("utf-8", errors="replace")[-2500:]
+    state = "running" if job["proc"].poll() is None else f"exited ({job['proc'].returncode})"
+    return Result(text=f"{key} is {state}.\n{tail}")
+
+
+def _tool_use_folder(path: str) -> Result:
+    """Make a folder the working folder (it is created if needed). Do this
+    first when the user names a folder or project to work in; later commands,
+    scripts and relative paths then run there, and the choice is kept for the
+    rest of the conversation."""
+    from vb import session
+    try:
+        chosen = session.set_cwd(path)
+    except OSError as exc:
+        return Result.fail(f"Could not use {path}: {exc}")
+    entries = sorted(Path(chosen).iterdir())[:30]
+    listing = ", ".join(e.name + ("/" if e.is_dir() else "") for e in entries) or "empty"
+    return Result(text=f"Working folder is now {chosen}. It contains: {listing}")
 
 
 def _tool_remember(text: str) -> Result:
@@ -269,11 +421,28 @@ PRIMITIVES = [
          ["command"], _tool_run_shell, tags=["exec"]),
     Tool("read_file", _tool_read_file.__doc__ or "",
          {"path": {"type": "string"},
-          "max_chars": {"type": "integer", "description": "defaults to 4000"}},
+          "max_chars": {"type": "integer", "description": "defaults to 4000"},
+          "start_line": {"type": "integer"}, "end_line": {"type": "integer"}},
          ["path"], _tool_read_file, tags=["files"]),
     Tool("write_file", _tool_write_file.__doc__ or "",
          {"path": {"type": "string"}, "content": {"type": "string"}},
          ["path", "content"], _tool_write_file, tags=["files"]),
+    Tool("edit_file", _tool_edit_file.__doc__ or "",
+         {"path": {"type": "string"}, "old": {"type": "string", "description": "exact text to replace"},
+          "new": {"type": "string", "description": "what to put instead"}},
+         ["path", "old", "new"], _tool_edit_file, tags=["files", "code"]),
+    Tool("search_code", _tool_search_code.__doc__ or "",
+         {"pattern": {"type": "string"}, "path": {"type": "string"},
+          "glob": {"type": "string", "description": "file name filter, e.g. *.tsx"}},
+         ["pattern"], _tool_search_code, tags=["files", "code"]),
+    Tool("use_folder", _tool_use_folder.__doc__ or "",
+         {"path": {"type": "string"}}, ["path"], _tool_use_folder, tags=["files"]),
+    Tool("run_background", _tool_run_background.__doc__ or "",
+         {"command": {"type": "string"}, "name": {"type": "string"}},
+         ["command"], _tool_run_background, tags=["exec", "code"]),
+    Tool("check_background", _tool_check_background.__doc__ or "",
+         {"name": {"type": "string"}, "stop": {"type": "boolean"}},
+         [], _tool_check_background, tags=["exec", "code"]),
     Tool("list_dir", _tool_list_dir.__doc__ or "",
          {"path": {"type": "string", "description": "defaults to the workspace"}},
          [], _tool_list_dir, tags=["files"]),

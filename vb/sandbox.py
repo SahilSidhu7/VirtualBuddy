@@ -51,6 +51,34 @@ def workspace() -> Path:
     return config.data_dir("workspace")
 
 
+def base() -> Path:
+    """Where relative paths, scripts and commands start: the working folder
+    the user chose (`vb.session`), otherwise the agent's own workspace."""
+    from vb import session
+    chosen = session.chosen_cwd()
+    return Path(chosen) if chosen else workspace()
+
+
+def writable(path) -> bool:
+    """May the agent write here without asking? Inside its own workspace, or
+    inside the folder the user chose to work in — choosing "make a react app
+    in C:/dev/shop" is the user saying yes to files appearing there. Deleting
+    and shelling out are still asked about separately."""
+    if inside_workspace(path):
+        return True
+    from vb import session
+    chosen = session.chosen_cwd()
+    if not chosen or not isinstance(path, (str, Path)) or not str(path).strip():
+        return False
+    try:
+        target = Path(path).expanduser()
+        if not target.is_absolute():
+            target = Path(chosen) / target
+        return target.resolve().is_relative_to(Path(chosen).resolve())
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def audit_path() -> Path:
     return config.data_dir() / "audit.jsonl"
 
@@ -127,8 +155,13 @@ CONFIRM = [
     (r"\bctypes\b|\bwinreg\b|\bpywin32\b|\bwin32api\b",
      "reaches into Windows internals"),
     (r"\bgit\s+(push|reset\s+--hard|clean\s+-[a-z]*f)", "rewrites or publishes a repo"),
-    (r"\b(pip|pip3|npm|winget|choco|scoop|apt|apt-get)\s+(install|uninstall|remove)",
+    # System-wide installs ask. A project's own `npm install` does not: it only
+    # fills that project's node_modules, and asking every time made building a
+    # project a chore of clicking yes. Global (-g) installs still ask.
+    (r"\b(pip|pip3|winget|choco|scoop|apt|apt-get)\s+(install|uninstall|remove)",
      "installs or removes software"),
+    (r"\b(npm|pnpm|yarn)\s+(install|i|add|uninstall|remove)\b[^\n]*\s(-g|--global)\b",
+     "installs software for the whole PC"),
     (r"\bcurl\b[^\n]*\|\s*(sh|bash|powershell)|\biwr\b[^\n]*\|\s*iex", "runs a script off the internet"),
     (r"\bschtasks\b|\bnew-scheduledtask\b|\bsc(\.exe)?\s+(create|delete|config)\b",
      "changes what runs on this machine"),
@@ -188,12 +221,12 @@ def _writes_only_inside(text: str, cwd: str | None) -> bool:
     mistake here.
     """
     try:
-        if cwd and Path(cwd).resolve() != workspace().resolve():
+        if cwd and not writable(cwd):
             return False
     except (OSError, ValueError):
         return False
     for hit in re.findall(r"[a-zA-Z]:[\\/][^\s\"'<>|]*|/[^\s\"'<>|:]{3,}", text):
-        if not inside_workspace(hit.strip("\"'")):
+        if not writable(hit.strip("\"'")):
             return False
     return True
 
@@ -250,6 +283,49 @@ class Run:
         return f"[{status} in {self.seconds:.1f}s]\n{text}"
 
 
+def _run_bounded(argv: list[str], *, cwd: str, timeout: int, env: dict
+                 ) -> subprocess.CompletedProcess:
+    """`subprocess.run`, except that a timeout really ends it.
+
+    `subprocess.run` kills only the process it started. A shell that started
+    `npm run dev` leaves node running with the shell's output pipe still
+    open, and `run` then waits on that pipe for ever: the agent froze on a
+    dev server for ten minutes with no way back. Here the whole process tree
+    goes (`taskkill /T`), and what is left of the output is read with a
+    deadline of its own. Raises TimeoutExpired, with whatever was printed.
+    """
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, cwd=cwd, encoding="utf-8", errors="replace",
+                            creationflags=NO_WINDOW, env=env)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                           capture_output=True, creationflags=NO_WINDOW)
+        else:
+            proc.kill()
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            out, err = "", ""
+        raise subprocess.TimeoutExpired(argv, timeout, output=out, stderr=err)
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+# Commands that start something which never exits on its own. Waiting on one
+# is waiting for ever, so run_shell hands them to the background instead.
+LONG_RUNNING = re.compile(
+    r"\b(npm|pnpm|yarn)\s+(run\s+)?(dev|start|serve|watch)\b|\bvite(\s|$)(?!build)|"
+    r"\bnext\s+dev\b|\bnodemon\b|\buvicorn\b(?!.*--help)|\bflask\s+run\b|"
+    r"\bmanage\.py\s+runserver\b|\bhttp\.server\b|\bstreamlit\s+run\b|"
+    r"\b(serve|live-server)\s", re.I)
+
+
+def long_running(command: str) -> bool:
+    return bool(LONG_RUNNING.search(command or ""))
+
+
 def _finish(proc: subprocess.CompletedProcess) -> str:
     return ((proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")).strip()
 
@@ -265,7 +341,7 @@ def run_shell(command: str, *, cwd: str | None = None,
                 "Needs your approval first: this " + verdict.reason + ".")
         return Run(ok=False, output=note, verdict=verdict)
 
-    where = str(cwd or workspace())
+    where = str(cwd or base())
     Path(where).mkdir(parents=True, exist_ok=True)
     if sys.platform == "win32":
         argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command", command]
@@ -275,15 +351,14 @@ def run_shell(command: str, *, cwd: str | None = None,
     progress.say(f"Running: {command[:70]}")
     started = time.time()
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True, cwd=where,
-                              timeout=timeout, encoding="utf-8", errors="replace",
-                              creationflags=NO_WINDOW,
-                              env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        proc = _run_bounded(argv, cwd=where, timeout=timeout,
+                            env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     except subprocess.TimeoutExpired as exc:
         took = time.time() - started
         _log("shell", command, verdict, None, took)
-        partial = (exc.stdout or "") if isinstance(exc.stdout, str) else ""
-        return Run(ok=False, output=f"Timed out after {timeout}s.\n{partial}",
+        partial = (exc.output or "") if isinstance(exc.output, str) else ""
+        return Run(ok=False, output=f"Timed out after {timeout}s and was stopped "
+                                    f"(with everything it started).\n{partial[-3000:]}",
                    verdict=verdict, seconds=took)
     except OSError as exc:
         took = time.time() - started
@@ -311,13 +386,16 @@ def run_python(code: str, *, timeout: int = DEFAULT_TIMEOUT,
                 "Needs your approval first: this " + verdict.reason + ".")
         return Run(ok=False, output=note, verdict=verdict)
 
-    home = workspace()
+    # Scripts run in the working folder, so relative paths mean what the
+    # user means; the script file itself still lives in the workspace.
+    home = base()
     home.mkdir(parents=True, exist_ok=True)
+    workspace().mkdir(parents=True, exist_ok=True)
     # Unique, not a timestamp: two scripts started in the same millisecond —
     # the forge testing blocks while the loop runs one — wrote over each
     # other, and each ran a mixture of both.
     import uuid
-    script = home / f"_step_{uuid.uuid4().hex[:12]}.py"
+    script = workspace() / f"_step_{uuid.uuid4().hex[:12]}.py"
     try:
         script.write_text(code, "utf-8")
     except OSError as exc:
@@ -338,11 +416,7 @@ def run_python(code: str, *, timeout: int = DEFAULT_TIMEOUT,
             else [sys.executable, str(script)])
     started = time.time()
     try:
-        proc = subprocess.run(argv, capture_output=True,
-                              text=True, cwd=str(home), timeout=timeout,
-                              encoding="utf-8", errors="replace",
-                              creationflags=NO_WINDOW,
-                              env=env)
+        proc = _run_bounded(argv, cwd=str(home), timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         took = time.time() - started
         _log("python", code, verdict, None, took)
