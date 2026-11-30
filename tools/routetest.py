@@ -130,6 +130,10 @@ UNSEEN = [
     ("set my volume to 30", "set_volume"),
     ("organise C:/Users/sam/Downloads by file type", "organize_by_type"),
     ("which files in C:/Users/sam/Documents mention invoice", "search_in_files"),
+    # Updates (v0.11.1).
+    ("are there any updates", "check_for_updates"),
+    ("upgrade virtualbuddy to the newest version", "update_yourself"),
+    ("i want updates to install automatically", "set_update_mode"),
 ]
 
 

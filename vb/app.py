@@ -44,12 +44,52 @@ class App:
         # panel. If it is closed, the question waits there for next time.
         forge.on_proposal(lambda proposal: self.root.after(
             0, self._offer_save, proposal))
+        # Updates: found in "ask" mode, offered in the panel; once any
+        # installer is running, quit so it can replace the program.
+        from vb import updater
+        updater.on_started(lambda release: self.root.after(1500, self.quit))
+        updater.start(lambda release: self.root.after(0, self._offer_update, release))
         from vb import hotkey
         combo = config.get("hotkey") or "alt+shift+space"
         ok, self.hotkey_note = hotkey.start(
             combo, lambda: self.root.after(0, self.toggle_bar))
         if not ok:
             self.root.after(1500, lambda: self._say_hotkey_problem())
+
+    def _offer_update(self, release):
+        from vb import updater
+        self.panel.offer_update(release, lambda: updater.install_release(release))
+        self.pet.set_state("talk")
+        self.root.after(1500, lambda: self.pet.set_state("idle"))
+
+    def check_updates(self):
+        """The menu's "Check for updates": right now, whatever the mode."""
+        from vb import updater
+        self.panel.show_at(*self.pet.anchor())
+        self.visible = True
+        self.panel.show_working("Checking for updates…")
+
+        def work():
+            release = updater.available() if updater.frozen() else None
+            self.root.after(0, done, release)
+
+        def done(release):
+            if release:
+                self.panel.show_result(_note(release.summary(),
+                                             "Install it with the button below."))
+                self._offer_update(release)
+            elif not updater.frozen():
+                self.panel.show_result(_note("This copy runs from source.",
+                                             "Update it with git pull."))
+            else:
+                self.panel.show_result(_note(
+                    f"You have the latest version ({updater.current()})."))
+        threading.Thread(target=work, daemon=True).start()
+
+    def cycle_update_mode(self):
+        order = ["ask", "auto", "off"]
+        now = (config.get("update_mode") or "ask").lower()
+        config.set("update_mode", order[(order.index(now) + 1) % 3 if now in order else 0])
 
     def _offer_save(self, proposal):
         self.panel.offer_save(proposal)
@@ -116,6 +156,10 @@ class App:
             on = startup.enabled()
             m.add_command(label=("● " if on else "   ") + "Start with Windows",
                           command=self.toggle_startup)
+        m.add_command(label="Check for updates", command=self.check_updates)
+        updates = (config.get("update_mode") or "ask").lower()
+        m.add_command(label=f"Updates: {updates}  (switch)",
+                      command=self.cycle_update_mode)
         m.add_command(label=llm.status()["message"][:60], state="disabled")
         m.add_separator()
         m.add_command(label="Quit", command=self.quit)

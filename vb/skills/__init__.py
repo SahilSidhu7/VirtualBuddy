@@ -14,5 +14,6 @@ MODULES = (
     "claudework",
     "forging",
     "seeing",
+    "updates",
     "work",
 )

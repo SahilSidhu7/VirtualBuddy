@@ -307,30 +307,46 @@ class Panel(tk.Toplevel):
     def _hide_judge(self):
         self.judge.pack_forget()
 
-    # ------------------------------------------------- keeping new blocks
-    def offer_save(self, proposal):
-        """Ask whether to keep the blocks the forge just tested."""
-        self._offer = proposal
-        self.save_lbl.configure(text=proposal.summary())
+    # ----------------------------------------- offers: save blocks, update
+    def offer(self, text: str, yes: str, no: str, on_yes, on_no=None,
+              working: str = "Working…"):
+        """A question with two buttons above the footer. `on_yes` runs off
+        the UI thread and returns the line to show when it is done."""
+        self._offer = (on_yes, on_no, working)
+        self.save_lbl.configure(text=text)
+        self.save_yes.set_text(yes)
+        self.save_no.set_text(no)
         self.save_yes.pack(side="right", padx=2, pady=6, before=self.save_no)
         self.save_no.pack(side="right", padx=(2, 8), pady=6)
         self.save_strip.pack(fill="x", padx=PAD, pady=(0, 4), before=self.foot)
 
-    def _save_yes(self):
+    def offer_save(self, proposal):
+        """Ask whether to keep the blocks the forge just tested."""
         from vb import forge
-        proposal, self._offer = self._offer, None
-        if not proposal:
+        self.offer(proposal.summary(), "Save", "Not now",
+                   lambda: forge.save(proposal), lambda: forge.discard(proposal),
+                   working="Saving…")
+
+    def offer_update(self, release, install):
+        """A new version is out (update mode "ask")."""
+        self.offer(f"{release.summary()} Install it now? I'll restart.", "Install",
+                   "Later", install, working=f"Downloading {release.version}…")
+
+    def _save_yes(self):
+        offer, self._offer = self._offer, None
+        if not offer:
             return
+        on_yes, _on_no, working = offer
         self.save_yes.pack_forget()
         self.save_no.pack_forget()
-        self.save_lbl.configure(text="Saving…")
+        self.save_lbl.configure(text=working)
 
         def work():
             try:
-                note = forge.save(proposal)
+                note = on_yes()
             except Exception as exc:
-                note = f"Could not save: {exc}"
-            self.after(0, self._saved, note)
+                note = f"That did not work: {exc}"
+            self.after(0, self._saved, note or "Done.")
         threading.Thread(target=work, daemon=True).start()
 
     def _saved(self, note: str):
@@ -338,10 +354,12 @@ class Panel(tk.Toplevel):
         self.after(3000, self.save_strip.pack_forget)
 
     def _save_no(self):
-        from vb import forge
-        proposal, self._offer = self._offer, None
-        if proposal:
-            forge.discard(proposal)
+        offer, self._offer = self._offer, None
+        if offer and offer[1]:
+            try:
+                offer[1]()
+            except Exception:
+                pass
         self.save_strip.pack_forget()
 
     def _judge(self, verdict: str):

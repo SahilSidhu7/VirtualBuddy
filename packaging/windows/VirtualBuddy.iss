@@ -7,7 +7,7 @@
 ; alone by both install and uninstall.
 
 #ifndef AppVersion
-  #define AppVersion "0.11.0"
+  #define AppVersion "0.11.1"
 #endif
 
 #define AppName "VirtualBuddy"
@@ -51,15 +51,20 @@ Name: "desktopicon"; Description: "Put a shortcut on my desktop"; GroupDescripti
 [Files]
 Source: "..\..\dist\VirtualBuddy\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\VirtualBuddy\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\report\virtualbuddy_final_report.pdf"; DestDir: "{app}\docs"; DestName: "VirtualBuddy project report.pdf"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\{#AppName} on the web"; Filename: "{#AppURL}"
+Name: "{group}\{#AppName} project report"; Filename: "{app}\docs\VirtualBuddy project report.pdf"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: startupicon
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Say hello to {#AppName}"; Flags: nowait postinstall skipifsilent
+; An update installs silently (vb/updater.py) and the line above skips silent
+; runs, so this one brings the buddy back after an update.
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
@@ -67,4 +72,4 @@ Type: filesandordirs; Name: "{app}"
 [Messages]
 ; The buddy lives on the desktop, so say where it will appear rather than
 ; leaving people hunting for a window that never opens.
-FinishedLabel=VirtualBuddy is installed. It appears in the bottom right of your screen: click it to open the panel, drag it anywhere, right click it for settings.
+FinishedLabel=VirtualBuddy is installed. It appears in the bottom right of your screen. Press Alt+Shift+Space from any app to ask it something, or click it. On first run it asks for a free NVIDIA API key from build.nvidia.com. It keeps itself up to date; right click it to change how.

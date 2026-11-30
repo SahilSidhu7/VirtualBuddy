@@ -26,7 +26,7 @@ a = Analysis(
     # calendar, no browser control and no eyes.
     hiddenimports=[
         "vb.skills.claudework", "vb.claudecode", "vb.skills.forging",
-        "vb.skills.seeing", "vb.skills.work",
+        "vb.skills.seeing", "vb.skills.work", "vb.skills.updates",
         # The MCP servers, started as `VirtualBuddy.exe --mcp <name>`.
         "vb.mcpserver", "vb.servers", "vb.servers.__main__",
         "vb.servers.agenda", "vb.servers.apps", "vb.servers.browsing",
@@ -38,7 +38,7 @@ a = Analysis(
         # What the blocks import lazily: documents, volume, the browser socket.
         "pypdf", "docx", "openpyxl", "pptx", "pycaw", "pycaw.pycaw", "comtypes",
         "websocket", "winreg", "vb.projects", "vb.embed",
-        "vb.planner", "vb.progress", "vb.ui.splash", "vb.hotkey",
+        "vb.planner", "vb.progress", "vb.ui.splash", "vb.hotkey", "vb.updater",
         # Reached only through function-level imports, and cheap insurance
         # against the analyser missing one: an absent module here is another
         # silent loss of a whole feature rather than a build error.
