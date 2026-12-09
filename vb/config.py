@@ -14,6 +14,13 @@ DEFAULTS = {
     # ask = every risky step asks, edits = file writes/moves go through,
     # all = nothing asks (refused commands stay refused). vb/sandbox.py.
     "approvals": "ask",
+    # Tokens: reasoning on the first loop turn only ("first"), every turn
+    # (true) or never (false); and a cap per request, after which the run
+    # parks and "continue" carries on (0 = no cap).
+    "think": "first",
+    "token_budget": 40000,
+    "critic_retry": False,
+    "panel_size": [460, 600],
     "always_allow": [],        # reasons the user said "don't ask again" to
     "hotkey": "alt+shift+space",   # opens the command bar from any app
     # auto = install new versions quietly, ask = offer them, off = never check

@@ -59,6 +59,16 @@ def _short(value, width: int = 80) -> str:
     return text if len(text) <= width else text[:width - 1] + "…"
 
 
+def _args(fn, prompt: str) -> dict:
+    """Read by name and type first (free); the model only when that leaves a
+    required argument empty."""
+    from vb import nlp
+    args, complete = nlp.quick_args(fn, prompt)
+    if complete:
+        return args
+    return {**args, **fill_args(fn, prompt)}
+
+
 def fill_args(fn, prompt: str) -> dict:
     """The function's arguments, read out of a request by the fast model."""
     from vb import backends
@@ -112,7 +122,7 @@ def _skill(name: str, fn) -> Skill:
         name=name, description=doc.splitlines()[0][:300],
         phrases=library.phrases(name), run=run,
         triggers=library.triggers(name),
-        slots=lambda text: fill_args(fn, text),
+        slots=lambda text: _args(fn, text),
         danger=danger, slow=True,
         tags=["library", kind] + (["learned"] if kind == "recipe" else []),
         schema=None if not meta.get("schema") else meta["schema"])
@@ -148,6 +158,7 @@ def _register() -> None:
     for name, fn in library.load().items():
         if name in registry:
             registry[name].run.__signature__ = inspect.signature(fn)
+            registry[name].run.__wrapped_fn__ = fn
 
 
 _register()

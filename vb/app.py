@@ -129,6 +129,10 @@ class App:
             self.panel.refresh_footer()
             self.visible = True
 
+    def show_panel(self):
+        if not self.visible:
+            self.toggle_panel()
+
     def hide_panel(self):
         from vb import hotkey
         self.panel.hide()
@@ -149,6 +153,11 @@ class App:
         m.add_command(label="Open panel", command=self.toggle_panel)
         combo = (config.get("hotkey") or "alt+shift+space").title()
         m.add_command(label=f"Command bar ({combo})", command=self.toggle_bar)
+        m.add_command(label="New chat", command=lambda: (self.panel.new_chat(),
+                                                         self.show_panel()))
+        m.add_command(label="Chats…", command=lambda: (self.show_panel(),
+                                                       self.panel.open_chats()))
+        m.add_command(label="Working folder…", command=self.panel._pick_folder)
         mode = config.get("mode")
         m.add_command(label=f"Mode: {mode}  (switch)",
                       command=self.panel._toggle_mode)

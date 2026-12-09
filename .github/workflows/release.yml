@@ -22,7 +22,7 @@ on:
       version:
         description: "Version to build (no leading v)"
         required: true
-        default: "0.13.1"
+        default: "0.14.0"
 
 permissions:
   contents: write
@@ -59,6 +59,11 @@ jobs:
 
       - name: Check how the decider reads model replies
         run: python tools/decidertest.py
+
+      # The free path: parsing, site searches, step splitting, and that the
+      # common requests route with no model call at all.
+      - name: Check the NLP front end
+        run: python tools/nlptest.py
 
       # Every library block's own test, against temp files and a headless
       # browser. Ones needing a desktop, speakers or Wi-Fi are skipped here.

@@ -58,7 +58,8 @@ class Pet(tk.Toplevel):
     def anchor(self) -> tuple[int, int]:
         """Top-left the panel should sit at: beside the pet, on-screen."""
         px, py = self.winfo_x(), self.winfo_y()
-        panel_w, panel_h = 420, 460
+        from vb.ui.panel import panel_size
+        panel_w, panel_h = panel_size()
         x = px - panel_w - 12 if px > panel_w + 24 else px + SIZE + 12
         y = min(max(py + SIZE - panel_h, 12), self.winfo_screenheight() - panel_h - 60)
         return x, y

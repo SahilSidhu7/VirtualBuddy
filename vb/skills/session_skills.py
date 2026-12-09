@@ -25,7 +25,7 @@ def _folder(text: str) -> dict:
 
 @skill(
     "new_session",
-    "Start a new conversation: forget this one, the working folder and any unfinished task",
+    "Start a new chat. The current one is kept and can be opened again",
     ["new session", "start a new session", "start fresh", "new chat",
      "forget this conversation", "clear the chat"],
     triggers=[r"\bnew (session|chat|conversation)\b", r"\bstart (over|fresh)\b",
@@ -34,9 +34,9 @@ def _folder(text: str) -> dict:
 def new_session(**_) -> Result:
     turns = session.turns()
     session.new()
-    return Result(text="New session. I've cleared our conversation"
-                       + (f" ({turns} exchanges)" if turns else "")
-                       + " and the working folder.")
+    return Result(text="New chat."
+                       + (f" The last one ({turns} exchanges) is saved in your chats."
+                          if turns else ""))
 
 
 @skill(

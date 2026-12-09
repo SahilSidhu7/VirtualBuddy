@@ -14,6 +14,7 @@ list stays short instead of growing to sixty entries.
 from __future__ import annotations
 
 import os
+import re
 
 import inspect
 import threading
@@ -172,22 +173,11 @@ def _tool_list_dir(path: str = "") -> Result:
 PYTHON_HELP = """Write and run a Python script. Use this for anything the other
 tools do not cover: counting, parsing, maths, bulk file work.
 
-The one argument is `code`, the whole script as text. Rules that matter:
-- Plain Python 3 and its standard library only. The other tools are NOT Python
-  functions: there is no list_dir() or read_file() inside a script. Use os,
-  pathlib, json, re.
-- Write real multi-line code with newlines and indentation. Do not squeeze a
-  for loop and an if onto one line with semicolons; that is a syntax error.
-- It runs in the working folder, so relative paths are relative to it; use
-  full paths for anything elsewhere.
-- Library blocks are importable: `from vblib import list_files, read_text`.
-- Only what you print comes back. Print the answer.
-
-Example of the shape:
-import pathlib
-root = pathlib.Path(r"C:/some/folder")
-for f in sorted(root.rglob("*.py")):
-    print(f.name, len(f.read_text(encoding="utf-8", errors="replace").splitlines()))"""
+`code` is the whole script. Standard library only (os, pathlib, json, re);
+the other tools are not Python functions here, but library blocks are:
+`from vblib import list_files, read_text`. Real multi-line code, never
+semicolon one-liners. Runs in the working folder. Only what you print comes
+back, so print the answer."""
 
 # What a broken script usually means, said in the terms the model can act on.
 SYNTAX_HINT = ("\nHint: that is a syntax error. Rewrite it as proper multi-line "
@@ -548,7 +538,15 @@ def _router():
     return _router_cache
 
 
-MENU = 5                  # deferred tools offered up front; search_tools finds more
+MENU = 3                  # deferred tools offered up front; search_tools finds more
+RELATIVE_FLOOR = 0.85     # of the best hit's score
+CORE_PRIMITIVES = {"run_python", "run_shell", "read_file", "write_file", "edit_file",
+                   "list_dir", "finish", "search_tools"}
+_CODE_REQUEST = re.compile(
+    r"\b(code|coding|codebase|app|project|repo|build|compile|unit tests?|npm|npx|pip|"
+    r"git|dev server|script|bug|refactor|react|vite|flask|django|node|website|"
+    r"deploy|scaffold)\b", re.I)
+_MEMORY_REQUEST = re.compile(r"\b(remember|recall|forget|last time|earlier|you said)\b", re.I)
 
 
 def relevant(request: str, top: int = MENU) -> list[str]:
@@ -563,7 +561,15 @@ def relevant(request: str, top: int = MENU) -> list[str]:
     small model asked to count files reached for disk_hogs, then list_tasks,
     because they were there and sounded vaguely related.
     """
-    always = [t.name for t in PRIMITIVES]
+    # Every tool schema is resent on every turn. The code tools (search_code,
+    # background processes, use_folder) and memory tools ride along only when
+    # the request is about code or memory; search_tools can still find them.
+    if _CODE_REQUEST.search(request):
+        always = [t.name for t in PRIMITIVES]
+    else:
+        always = [t.name for t in PRIMITIVES if t.name in CORE_PRIMITIVES]
+        if _MEMORY_REQUEST.search(request):
+            always += ["remember", "recall"]
     try:
         from vb import toolindex
         hits = toolindex.index().search(request, k=top)
@@ -575,8 +581,13 @@ def relevant(request: str, top: int = MENU) -> list[str]:
     # confident-looking strangers — that is how "save a summary to a file"
     # was once offered `delete_file`. Irreversible tools need a clear match.
     known = all_tools()
+    # And relative to the best hit: the runners-up of a clear winner are
+    # mostly strangers ("which file is largest" pulled in update_yourself),
+    # and each one is a schema resent on every turn.
+    best = hits[0][1] if hits else 0.0
     picked = [name for name, score in hits if name in known and
-              score >= (DANGER_FLOOR if known[name].danger else SCORE_FLOOR)]
+              score >= max(best * RELATIVE_FLOOR,
+                           DANGER_FLOOR if known[name].danger else SCORE_FLOOR)]
     return list(dict.fromkeys(picked + always))
 
 

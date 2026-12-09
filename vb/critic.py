@@ -227,11 +227,14 @@ Do not fail it for any of these:
 - A step failed but a later step got the result anyway."""
 
 
-def judge(request: str, outcome) -> Verdict:
-    """Grade a finished run. Cheap checks first, then one small model call."""
+def judge(request: str, outcome, use_model: bool = True) -> Verdict:
+    """Grade a finished run. Cheap checks first, then one small model call
+    (skipped when `use_model` is False: the rules' verdict, or a pass)."""
     hard = _rule_check(request, outcome)
     if hard is not None:
         return hard
+    if not use_model:
+        return Verdict(passed=True, summary="")
 
     # A wider view than the panel gets. The critic decides whether a step did
     # what it claimed, and it cannot do that from forty characters of source

@@ -179,31 +179,63 @@ graph), but web answers degrade to scraped page text, and the buddy says so.
 
 ## How it decides
 
-The router scores every skill against the sentence in under a millisecond,
-then **one quick model call** (fast tier, reasoning off, about 0.7s) sees the
-top candidates plus the general ones (web search, research, open a site, open
-an app) and picks what you meant, filling in real arguments: "open youtube" is
-`https://www.youtube.com` in your default browser, "open youtube and github
-tabs" is two tabs, "what's the weather in delhi" is a web search, a general
-question is answered directly, and anything with several steps goes to the
-agent. Apps are found through Windows' own app list, so Store apps like
-WhatsApp and Spotify open, with the web version as a fallback. If the call is
-slow or fails, the router's choice stands. Turn it off with
-`"smart_routing": false`. `tools/decidertest.py` checks how replies are read.
+The model is the last resort, not the first step. Each request goes through
+four stages, and most stop at the second:
 
-## Projects, sessions and long tasks
+1. **NLP, no model** (`vb/nlp.py`). The request is split into the actions it
+   asks for ("open spotify and set volume to 30" is two), steps that refine
+   each other merge ("open youtube and search for X" is one search *on*
+   youtube), greetings get a canned reply, and times, folders, numbers and
+   on/off are read straight from the text.
+2. **Skill fit, no model.** The router scores every skill against each step.
+   A step whose skill clearly wins (score ≥ 0.72, 0.10 clear of the runner-up,
+   no opposite verb) and whose required arguments were all read in stage 1
+   runs directly. Several such steps run as a plan, in order.
+3. **The decider, one small call** (~350 tokens). When the fit is unsure, the
+   fast model sees the top four candidates (plus web search, and open/search
+   skills when the verb calls for them) and picks one with its arguments, says
+   it needs the agent, or answers a short question.
+4. **The agent loop**, for work no skill covers. When it solves something new,
+   it offers to save the steps as a skill, so the same request takes the free
+   path next time.
 
-**It keeps the conversation** until you say "new session" — across restarts
-too. Older turns are folded into a summary rather than dropped, so "the
-project" an hour later still means the same project.
+Searching a site is one URL: "search for lofi beats on youtube", "play X on
+spotify" and "search amazon for usb c cable" open the results page in your
+default browser. On a fixed set of 20 everyday commands, 16 need no model
+call at all; routing averages about 80 tokens per request (it was about 690).
+`tools/nlptest.py` checks the free path, `tools/decidertest.py` the decider,
+and `tools/tokenbench.py` measures real token use.
+
+**The loop is lean.** It sends the chat summary plus the last three
+exchanges, not forty messages. Tool output older than two steps shrinks to a
+short head. It offers eight core tools plus the three best matches; the rest
+are found with `search_tools`. Code guidance goes in only for code requests.
+The model reasons on the first turn and stays terse after it, and the model
+judge checks only runs longer than three steps. A request stops at
+`token_budget` (40k) and "continue" carries on. Read-only tasks went from 67k
+to about 33k tokens.
+
+## Chats, projects and long tasks
+
+**Every chat is kept** (`~/.virtualbuddy/chats/`), across restarts. ☰ lists
+them, with search, rename, delete and export to Markdown. **+ New** starts
+another chat; the old one stays. The window shows the whole conversation, not
+just the last answer. Each answer has its steps (click to see them), a copy
+link, the time it took and the tokens it used. Older turns are folded into a
+summary for the model, but the full text stays on disk.
+
+**It works like a chat tool.** Enter sends and Shift+Enter starts a new line.
+↑/↓ recall earlier prompts. **Stop** ends a running task at its next step.
+Drag the ◢ corner to resize. Slash commands: `/new /chats /folder /approvals
+/tokens /export /stop /help`. A file edit that needs a yes shows a diff.
 
 **It has a working folder.** "Create a react project called shop in
 C:/dev" makes C:/dev the folder later requests run in: "add an About page",
 "now build it" and "run the tests" all happen there. Writing inside a folder
 you chose does not ask; deleting still does. Without one it works across the
-whole PC. "Work in C:/x", "what folder are we in" and "new session" manage it,
-and the bottom-left chip shows it: click to pick a folder, right-click for the
-whole PC.
+whole PC. Each chat has its own. "Work in C:/x" and "what folder are we in"
+manage it, and the bottom-left 📁 chip shows it: click to pick a folder,
+right-click for the whole PC.
 
 **It asks as much as you want.** The chip beside it cycles: *asks first*
 (every risky step), *edits allowed* (writing, editing, moving files anywhere
@@ -351,6 +383,7 @@ to talk to it today.
 |---|---|
 | `open_app` | launch an installed application |
 | `open_site` | open a website |
+| `search_site` | search inside a site (YouTube, Spotify, Amazon, GitHub…) |
 | `open_folder` | open a folder |
 
 ### Adding one
@@ -381,7 +414,9 @@ vb/
   registry.py   the @skill decorator and discovery
   slots.py      pulling arguments out of a sentence
   agent.py      route, confirm, run
-  decider.py    the quick model call that picks a skill and its arguments
+  nlp.py        steps, site searches, times and arguments, read with no model
+  decider.py    the quick model call that picks a skill when the fit is unsure
+  usage.py      tokens spent per request, per chat and per day
   provider.py   NVIDIA API client: model chains, embeddings, vision
   llm.py        one-shot questions on top of it
   forge.py      proposes, tests and (on Save) keeps new blocks

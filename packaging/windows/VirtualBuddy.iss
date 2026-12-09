@@ -7,7 +7,7 @@
 ; alone by both install and uninstall.
 
 #ifndef AppVersion
-  #define AppVersion "0.13.1"
+  #define AppVersion "0.14.0"
 #endif
 
 #define AppName "VirtualBuddy"

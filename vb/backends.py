@@ -44,6 +44,7 @@ class Reply:
     backend: str = ""
     model: str = ""
     prompt_tokens: int = 0       # what this turn cost, for measuring the menu
+    completion_tokens: int = 0
 
     def __bool__(self) -> bool:
         return self.error is None
@@ -90,10 +91,12 @@ def describe_tiers() -> dict:
 
 # ------------------------------------------------------------------- the API
 def _api_chat(messages: list[dict], tools: list[dict] | None, tier: str,
-              timeout: int, temperature: float, max_tokens: int) -> Reply:
+              timeout: int, temperature: float, max_tokens: int,
+              think: bool | None = None) -> Reply:
     try:
         msg, model = provider.chat(messages, tools, tier=tier, timeout=timeout,
-                                   temperature=temperature, max_tokens=max_tokens)
+                                   temperature=temperature, max_tokens=max_tokens,
+                                   think=think)
     except provider.ProviderError as exc:
         return Reply(error=str(exc), backend="nvidia", model=work_model())
     calls = []
@@ -116,9 +119,10 @@ def _api_chat(messages: list[dict], tools: list[dict] | None, tier: str,
         calls = parse_text_tool_calls(content)
         if calls:
             content = strip_json_blocks(content)
-    usage = provider._state.get("usage") or {}
+    usage = provider.last_usage()
     return Reply(content=content, tool_calls=calls[:1], backend="nvidia",
-                 model=model, prompt_tokens=int(usage.get("prompt_tokens") or 0))
+                 model=model, prompt_tokens=int(usage.get("prompt_tokens") or 0),
+                 completion_tokens=int(usage.get("completion_tokens") or 0))
 
 
 # -------------------------------------------------------------- Claude Code
@@ -267,8 +271,8 @@ def strip_json_blocks(text: str) -> str:
 # ------------------------------------------------------------------ the door
 def chat(messages: list[dict], tools: list[dict] | None = None, *,
          tier: str = "work", timeout: int = 180, temperature: float = 0.2,
-         max_tokens: int = 1200) -> Reply:
-    """One model turn at the given tier."""
+         max_tokens: int = 1200, think: bool | None = None) -> Reply:
+    """One model turn at the given tier. `think` None is the tier's default."""
     if tier == "hard" and claude_code_path():
         reply = _claude_code_chat(messages, tools, timeout)
         if reply:
@@ -276,7 +280,7 @@ def chat(messages: list[dict], tools: list[dict] | None = None, *,
         # Falling back rather than failing: a missing CLI must never be the
         # reason a task dies when the API is there.
     return _api_chat(messages, tools, "fast" if tier == "fast" else "work",
-                     timeout, temperature, max_tokens)
+                     timeout, temperature, max_tokens, think)
 
 
 def ask_text(prompt: str, system: str = "", *, tier: str = "fast",

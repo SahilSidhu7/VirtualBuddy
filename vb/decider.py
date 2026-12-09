@@ -20,40 +20,32 @@ import re
 from dataclasses import dataclass, field
 
 TIMEOUT = 8
-CANDIDATES = 6
+CANDIDATES = 4
 
-SYSTEM = """You route requests for a desktop assistant on the user's Windows PC.
-Pick ONE action and reply with JSON only.
-
-{"action": "skill", "skill": "<name>", "args": {...}}
-    One of the candidate skills does the whole request. Fill its arguments
-    from the request, resolving what the user means: "open youtube" ->
-    open_site with url "https://www.youtube.com"; "open whatsapp" -> open_app
-    with target "whatsapp". Use full URLs and full Windows paths.
-{"action": "loop"}
-    The request needs several steps, code, files, research plus writing, or
-    no candidate fits. The full agent will handle it.
-{"action": "answer", "text": "..."}
-    Small talk, or a general-knowledge question answerable in a few
-    sentences from what you know. NEVER for anything about this PC, the
-    user's files, apps, current events, prices or anything that needs
-    looking up — those are a skill or the loop.
-
-A candidate only fits if its description matches what the user wants —
-not just a word in common ("what's the weather in delhi" is a web search, not
-a folder listing). If none truly fits, choose the loop. Several sites at
-once: open_site with url as a comma-separated list. Folders: use the paths
-given below, never guess one. "Remind me ..." is remind_me (a notification),
-never schedule_task. Candidates are listed best match first."""
+SYSTEM = """Route a request for a Windows desktop assistant. Reply with JSON only, one of:
+{"action":"skill","skill":"<name>","args":{...}}  a candidate does the whole request; fill args with full URLs/paths ("open youtube" -> open_site url "https://www.youtube.com")
+{"action":"loop"}  needs several steps, code, files, research+writing, or no candidate fits
+{"action":"answer","text":"..."}  small talk or a short general-knowledge answer; never for this PC, files, apps, news, prices or lookups
+Weather, news, prices, scores and other live facts -> web_search with a query. A candidate fits only if its description matches the intent, not a shared word. Folders: use the paths given, never guess. "Remind me" is remind_me. Candidates are best match first."""
 
 # An "answer" that admits it cannot know is really a lookup.
 _CANT_KNOW = re.compile(r"\b(real[- ]time|don'?t have (access|the ability)|can'?t (check|access|browse)|"
                         r"unable to (check|access|browse)|no access to|as of my (last|knowledge))\b", re.I)
 
-# Always offered, whatever the router scored: the general-purpose skills a
-# request can fall back on. Without web_search among the candidates, "what's
-# the weather in delhi" was sent to the folder lister because both say "in".
-ALWAYS = ("web_search", "research", "open_site", "open_app")
+# Offered on top of the router's picks when the request's shape calls for
+# them. Without web_search among the candidates, "what's the weather in delhi"
+# was sent to the folder lister because both say "in"; the rest only when the
+# verb fits, since every line here is tokens on every call.
+def _always_for(prompt: str) -> tuple[str, ...]:
+    low = prompt.lower().strip()
+    names = ["web_search"]
+    if re.match(r"(please |can you )?(open|launch|start|go to|visit|take me to)\b", low):
+        names += ["open_site", "open_app"]
+    if re.search(r"\b(search|look up|find|play|watch)\b", low):
+        names.append("search_site")
+    if re.search(r"\b(research|compare|best|review)\b", low):
+        names.append("research")
+    return tuple(names)
 
 
 @dataclass
@@ -77,7 +69,7 @@ def _describe(match) -> str:
     args = ", ".join(f"{k}: {v.get('type', 'string')}" if isinstance(v, dict) else k
                      for k, v in params.items())
     flag = " [asks first]" if sk.danger else ""
-    return f"- {sk.name}({args}): {sk.description[:160]}{flag}"
+    return f"- {sk.name}({args}): {sk.description[:100]}{flag}"
 
 
 def decide(prompt: str, matches: list, history: list[dict] | None = None) -> Decision | None:
@@ -86,7 +78,7 @@ def decide(prompt: str, matches: list, history: list[dict] | None = None) -> Dec
     from vb.registry import get
     from vb.router import Match
     candidates = list(matches[:CANDIDATES])
-    for name in ALWAYS:
+    for name in _always_for(prompt):
         skill = get(name)
         if skill and all(m.skill.name != name for m in candidates):
             candidates.append(Match(skill=skill, score=0.0, slots={}))
@@ -96,12 +88,12 @@ def decide(prompt: str, matches: list, history: list[dict] | None = None) -> Dec
         listing = "\n".join(_describe(m) for m in candidates)
     recent = ""
     if history:
-        turns = [f"{m['role']}: {m['content'][:200]}" for m in history[-4:]
+        turns = [f"{m['role']}: {m['content'][:150]}" for m in history[-2:]
                  if m.get("role") in ("user", "assistant")]
         recent = "Recent conversation:\n" + "\n".join(turns) + "\n\n"
     raw = backends.ask_text(
-        f"{recent}{_context()}\n\nRequest: {prompt}\n\nCandidate skills:\n{listing}",
-        system=SYSTEM, tier="fast", timeout=TIMEOUT, max_tokens=350)
+        f"{recent}{_context(prompt)}\nRequest: {prompt}\nCandidates:\n{listing}",
+        system=SYSTEM, tier="fast", timeout=TIMEOUT, max_tokens=200)
     data = _json(raw or "")
     if not data:
         return None
@@ -132,18 +124,25 @@ def decide(prompt: str, matches: list, history: list[dict] | None = None) -> Dec
     return None
 
 
-def _context() -> str:
-    """Where things are on this PC, so arguments are real paths, not guesses
-    ("C:\\Users\\Public\\Downloads" was one)."""
+_PLACES = re.compile(r"\b(folder|file|dir|directory|path|downloads|desktop|documents|"
+                     r"pictures|photos|music|videos|drive)\b", re.I)
+
+
+def _context(prompt: str = "") -> str:
+    """The date and working folder; the user's folder paths only when the
+    request is about files, so arguments are real paths, not guesses."""
     import time
     from pathlib import Path
     from vb import session
-    home = Path.home()
-    folders = ", ".join(f"{n}: {home / n}" for n in
-                        ("Downloads", "Desktop", "Documents", "Pictures", "Music", "Videos"))
+    out = f"Now: {time.strftime('%a %d %b %Y %H:%M')}."
     chosen = session.chosen_cwd()
-    return (f"Today is {time.strftime('%A %d %B %Y, %H:%M')}. Home: {home}. {folders}. "
-            + (f"Working folder: {chosen}." if chosen else "No working folder chosen."))
+    if chosen:
+        out += f" Working folder: {chosen}."
+    if _PLACES.search(prompt or ""):
+        home = Path.home()
+        out += f" Home: {home}. " + ", ".join(
+            f"{n}: {home / n}" for n in ("Downloads", "Desktop", "Documents", "Pictures"))
+    return out + "\n"
 
 
 _FOLDER_ARGS = ("folder", "directory", "dir")

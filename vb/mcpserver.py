@@ -129,6 +129,17 @@ def _call(skills: dict[str, Skill], name: str, args: dict) -> dict:
     prompt = args.pop("_prompt", None)
     preview = args.pop("_preview", False)
     if preview and prompt is not None and "library" in skill.tags:
+        # Free first: arguments read by name and type need no model call,
+        # and a complete set lets the core run the block without asking.
+        try:
+            from vb import nlp
+            quick, complete = nlp.quick_args(getattr(skill.run, "__wrapped_fn__", None)
+                                             or skill.run, prompt)
+        except Exception:
+            quick, complete = {}, False
+        if complete:
+            return {"content": [{"type": "text", "text": json.dumps(quick, default=str)}],
+                    "_meta": {"vb": {"args": quick}}}
         # Library blocks read their arguments with a model call. The router
         # previews its top matches on every request, and paying a model call
         # per candidate just to draw a confirm card is not worth it: they

@@ -220,6 +220,36 @@ def open_site(url: str = "", name: str = "", **_) -> Result:
     return Result.fail("Which site?", "Try: open youtube")
 
 
+def _site_slots(text: str) -> dict:
+    from vb import nlp
+    found = nlp.site_search(text)
+    return {"site": found[0], "query": found[1]} if found else {}
+
+
+@skill(
+    "search_site",
+    "Search inside a website (YouTube, Amazon, GitHub, Reddit, Spotify, Wikipedia, "
+    "Google, maps…) and open the results page in the default browser",
+    ["search for lofi beats on youtube", "open youtube and search for python tutorials",
+     "play lofi on spotify", "search amazon for usb c cable", "youtube search mrbeast",
+     "look up react hooks on github", "find pizza near me on google maps",
+     "search wikipedia for alan turing"],
+    slots=_site_slots,
+    tags=["web"],
+    triggers=[r"\b(search|look up|find|play|watch)\b.{1,80}\b(on|in)\s+(youtube|spotify|amazon|"
+              r"github|reddit|wikipedia|google|maps|twitter|linkedin|flipkart|netflix)\b",
+              r"\b(youtube|spotify|amazon|github|reddit|wikipedia)\s+(search|for)\b"],
+)
+def search_site(site: str = "", query: str = "", **_) -> Result:
+    from vb import nlp
+    if not site or not query:
+        return Result.fail("Search what, and where?",
+                           "Try: search for lofi beats on youtube")
+    url = nlp.search_url(site, query)
+    _open_url(url)
+    return Result(text=f"Searched {site} for “{query}”.", detail=url)
+
+
 @skill(
     "open_folder",
     "Open a folder in the file manager",

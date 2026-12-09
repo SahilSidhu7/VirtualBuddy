@@ -23,7 +23,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from vb import config, forge, loop, mcp, planner, progress, session, testlog
+from vb import config, forge, loop, mcp, nlp, planner, progress, session, testlog, usage
 from vb.planner import Plan
 from vb.registry import Result
 from vb.router import AUTO_THRESHOLD, Match, Router
@@ -55,6 +55,43 @@ MULTI_STEP = re.compile(
 
 def _looks_multi_step(prompt: str) -> bool:
     return bool(MULTI_STEP.search(prompt))
+
+
+# The free path runs a skill only when it clearly owns the step: a score this
+# high, this far clear of the runner-up. Below that the decider is asked.
+FIT_SCORE = 0.72
+FIT_GAP = 0.10
+
+# A verb that means the opposite of the skill. Similarity cannot tell "open
+# chrome" from "close chrome" well enough to act on it unasked.
+_OPENING = re.compile(r"^\s*(?:please\s+)?(open|launch|start|run|show|go to)\b", re.I)
+_CLOSING = re.compile(r"^\s*(?:please\s+)?(close|quit|kill|exit|stop|end|delete|remove|uninstall)\b", re.I)
+
+
+def _verb_clash(step: str, skill_name: str) -> bool:
+    name = skill_name.lower()
+    closing_skill = any(w in name for w in ("kill", "close", "delete", "remove",
+                                            "uninstall", "clear", "cancel", "recycle"))
+    if _OPENING.match(step) and closing_skill:
+        return True
+    if _CLOSING.match(step) and name.startswith(("open", "launch", "install", "start")):
+        return True
+    return False
+
+
+def _args_complete(skill, args: dict) -> bool:
+    """Every argument the skill cannot do without has a value."""
+    import inspect
+    required = (skill.schema or {}).get("required") if skill.schema else None
+    if required is None:
+        try:
+            params = inspect.signature(skill.run).parameters
+        except (TypeError, ValueError):
+            return True
+        required = [n for n, p in params.items()
+                    if p.default is inspect.Parameter.empty
+                    and p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)]
+    return all(args.get(r) not in (None, "", [], {}) for r in required)
 
 
 def _log(job) -> None:
@@ -197,7 +234,10 @@ class Agent:
         if not result or not (result.text or "").strip():
             return
         if self.persist:
-            session.remember(prompt, result.text)
+            data = getattr(result, "data", None)
+            steps = [s.describe(60) for s in getattr(data, "steps", None) or []]
+            session.remember(prompt, result.text, steps=steps,
+                             tokens=usage.request()["total"])
             return
         answer = " ".join(result.text.split())[:HISTORY_ANSWER_CHARS]
         self._history += [{"role": "user", "content": prompt},
@@ -208,6 +248,10 @@ class Agent:
         if extra > 0:
             self._history = self._history[extra:]
 
+    def cancel(self) -> None:
+        """Stop the running task at its next step."""
+        loop.CANCEL.set()
+
     def forget_conversation(self) -> None:
         """A new session: conversation, working folder, unfinished task."""
         if self.persist:
@@ -216,6 +260,7 @@ class Agent:
 
     # -- routing ---------------------------------------------------------
     def handle(self, prompt: str, on_progress=None) -> Turn:
+        usage.begin()
         turn = Turn(prompt=prompt, matches=self.router.rank(prompt, top=3))
 
         parked = session.unfinished() if self.persist else None
@@ -239,6 +284,16 @@ class Agent:
         # one" would match delete_file and then have nothing to delete.
         followup = bool(self.history) and _looks_like_followup(prompt)
 
+        # NLP first: free. Greetings get a canned reply, and the request is
+        # split into the actions it asks for.
+        parsed = nlp.parse(prompt)
+        if parsed.smalltalk and not followup:
+            turn.matches = []
+            turn.result = Result(text=parsed.smalltalk)
+            self._remember(prompt, turn.result)
+            self.last = turn
+            return turn
+
         # Building something is never one skill. "Create a react project
         # called shop in C:/dev" matched make_folder and made an empty folder;
         # a coding or writing job goes to the loop, which can scaffold, edit,
@@ -255,12 +310,27 @@ class Agent:
             self.last = turn
             return turn
 
+        # Each step whose skill clearly fits — high score, clear of the
+        # runner-up, every required argument read from the text — runs with
+        # no model at all. "open youtube and search for X" used to match
+        # open_site for the whole sentence, open the home page and silently
+        # drop the search; now it is one step, a search on youtube, and
+        # "open spotify and set volume to 30" is two steps that both run.
+        multi = len(parsed.steps) > 1
+        if not followup:
+            fits = [self._fit(step) for step in parsed.steps]
+            if fits and all(fits):
+                return self._fast(turn, fits)
+
         # The decider: the fast model reads the request with the router's best
         # candidates in front of it and picks one with its arguments filled
         # in, or hands the job to the loop, or answers a plain question. It
         # is why "open youtube" opens youtube.com instead of searching for
         # the word. If it fails, the router's own choice below stands.
-        if not followup and config.get("smart_routing", True) and loop.available()[0]:
+        # Never for several steps: it picks one skill, and one skill for a
+        # two-part request is how the second part got dropped.
+        if not followup and not multi and config.get("smart_routing", True) \
+                and loop.available()[0]:
             decided = self._decide(turn, prompt, on_progress)
             if decided:
                 return decided
@@ -281,7 +351,7 @@ class Agent:
                 turn.matches.insert(0, recipe)
                 top = recipe
         if (top and "learned" in top.skill.tags and top.score >= LEARNED_THRESHOLD
-                and not followup and not _looks_multi_step(prompt)):
+                and not followup and not multi and not _looks_multi_step(prompt)):
             turn.auto = not top.skill.danger
             turn.pending = top
             self.last = turn
@@ -292,7 +362,7 @@ class Agent:
         # two jobs sent it to the loop, which reached for a hidden browser.
         compound = (top is not None and "compound" in top.skill.tags
                     and top.score >= AUTO_THRESHOLD)
-        if followup or (_looks_multi_step(prompt) and not compound) \
+        if followup or ((multi or _looks_multi_step(prompt)) and not compound) \
                 or best_score < PLAN_THRESHOLD:
             ready, why = loop.available()
             if ready:
@@ -329,6 +399,51 @@ class Agent:
                      and top.score >= AUTO_THRESHOLD
                      and not top.skill.danger)
         turn.pending = top
+        self.last = turn
+        return turn
+
+    # -- the free path -----------------------------------------------------
+    def _fit(self, step: str) -> Match | None:
+        """The skill that clearly does this one step, with its arguments, or
+        None when it takes judgement (the decider) or work (the loop)."""
+        found = nlp.site_search(step)
+        if found:
+            from vb.registry import get
+            skill = get("search_site")
+            if skill:
+                return Match(skill=skill, score=1.0,
+                             slots={"site": found[0], "query": found[1]})
+        ranked = self.router.rank(step, top=3)
+        if not ranked:
+            return None
+        top = ranked[0]
+        if top.score < FIT_SCORE:
+            return None
+        if len(ranked) > 1 and top.score - ranked[1].score < FIT_GAP:
+            return None
+        if _verb_clash(step, top.skill.name):
+            return None
+        args = dict(top.slots or {})
+        if "_prompt" in args or not _args_complete(top.skill, args):
+            return None                       # the arguments need reading
+        from vb import decider
+        if decider._bad_folder(args):
+            return None
+        return Match(skill=top.skill, score=top.score, slots=args)
+
+    def _fast(self, turn: Turn, fits: list[Match]) -> Turn:
+        auto = config.get("mode") == "auto"
+        if len(fits) == 1:
+            match = fits[0]
+            turn.matches = [match] + [m for m in turn.matches
+                                      if m.skill.name != match.skill.name][:2]
+            turn.pending = match
+            turn.auto = auto and not match.skill.danger
+        else:
+            turn.matches = []
+            turn.plan = Plan(steps=[planner.Step(skill=m.skill, args=m.slots)
+                                    for m in fits])
+            turn.auto = auto and not any(m.skill.danger for m in fits)
         self.last = turn
         return turn
 

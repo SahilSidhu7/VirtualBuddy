@@ -28,12 +28,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable
 
 from vb import (backends, config, critic, forge, learning, memory, progress, sandbox,
-                tools, traces)
+                tools, traces, usage)
 from vb.registry import Result
 
 # Room for real work: scaffolding a project or researching and writing a
@@ -48,7 +49,8 @@ READ_ONLY = {"read_file", "list_dir", "search_code", "check_background", "recall
              "folder_size", "whats_in", "find_file"}
 MAX_SECONDS = 900
 ESCALATE_AFTER = 2           # consecutive bad turns before paying for a better model
-OBSERVATION_CHARS = 4000
+OBSERVATION_CHARS = 2500
+CRITIC_MIN_STEPS = 3          # longer runs get the model judge, shorter the rules
 
 SYSTEM = """You are VirtualBuddy, an agent running on the user's own computer.
 
@@ -80,6 +82,16 @@ How to work:
   follow-up is still a fresh request: answer it with new information, never by
   restating an earlier answer.
 
+What you must not do:
+- Do not sign in to anything, fill in an application, buy anything or pay.
+  Open the page and tell the user that part is theirs.
+- Do not claim you did something a tool did not confirm.
+"""
+
+
+# Only for requests about code or projects: every line of the system prompt
+# is resent on every turn.
+CODE_GUIDE = """
 Working on projects and code:
 - When the user names a folder or project to work in, call use_folder first.
   Everything after that runs there, and relative paths are relative to it.
@@ -92,11 +104,6 @@ Working on projects and code:
 - After changing code, run the build or the tests and read the output.
 - Write documents (reports, papers, READMEs) as Markdown files in the working
   folder unless asked otherwise, and say where they are.
-
-What you must not do:
-- Do not sign in to anything, fill in an application, buy anything or pay.
-  Open the page and tell the user that part is theirs.
-- Do not claim you did something a tool did not confirm.
 """
 
 
@@ -166,6 +173,11 @@ class Outcome:
 
 ApprovalFn = Callable[[str, dict, str], bool]
 
+# Set by the Stop button. Checked before every model turn and every tool call,
+# so a run stops within one step instead of finishing a 30-step job nobody
+# wants any more.
+CANCEL = threading.Event()
+
 
 def _needs_approval(tool: tools.Tool, args: dict) -> str:
     """The reason this call has to be asked about, or '' when it does not."""
@@ -200,6 +212,10 @@ def _dispatch(call: backends.ToolCall, approve: ApprovalFn | None,
     # it again from memory long after it was taken off the menu, and the
     # registry would happily run it — that is how a request to count files ends
     # up reading the to-do list.
+    if CANCEL.is_set():
+        step.ok = False
+        step.output = "Stopped by the user before this ran."
+        return step
     tool = tools.get(call.name) if call.name in offered else None
     if tool is None:
         step.ok = False
@@ -281,13 +297,35 @@ def _conversation(history: list[dict] | None) -> list[dict]:
         role = msg.get("role")
         content = msg.get("content")
         if role in ("user", "assistant") and isinstance(content, str) and content:
+            if role == "assistant":
+                content = content[:HISTORY_ANSWER_CHARS]
             out.append({"role": role, "content": content})
-    return out[-(HISTORY_MESSAGES):]
+    # The running summary (if any) plus the last few exchanges. Every loop
+    # turn resends this, so forty messages of history cost more than the task.
+    summary = out[:2] if out and out[0]["content"].startswith("Summary of our") else []
+    recent = out[len(summary):][-HISTORY_MESSAGES:]
+    return summary + recent
 
 
-# The session keeps 40 messages plus a summary of anything older (`vb.session`),
-# and all of that is the context a follow-up needs.
-HISTORY_MESSAGES = 42
+def _compact(messages: list[dict], keep: int = 2) -> None:
+    """Shrink tool results older than the last `keep`, in place.
+
+    The whole transcript is resent every turn, so a 4000-character listing
+    from step 2 was paid for again at steps 3, 4, 5… The model already read it
+    and acted on it; a head is enough to remember what it was."""
+    tool_idx = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
+    for i in tool_idx[:-keep] if keep else tool_idx:
+        content = str(messages[i].get("content") or "")
+        if len(content) > COMPACT_CHARS + 80 and not content.endswith(TRIMMED):
+            messages[i]["content"] = content[:COMPACT_CHARS] + TRIMMED
+
+
+# The chat keeps far more on disk (`vb.session`); the loop sees the running
+# summary plus the last three exchanges, which is what a follow-up leans on.
+HISTORY_MESSAGES = 6
+HISTORY_ANSWER_CHARS = 800
+COMPACT_CHARS = 300
+TRIMMED = "\n… [older output trimmed; run the tool again if you need all of it]"
 
 
 def run(request: str, *, approve: ApprovalFn | None = None,
@@ -303,6 +341,7 @@ def run(request: str, *, approve: ApprovalFn | None = None,
     attempt a fresh clock is how a five minute budget quietly becomes thirteen.
     """
     started = time.time()
+    CANCEL.clear()
     deadline = deadline or (started + MAX_SECONDS)
     if resume:
         request = resume.get("request") or request
@@ -311,9 +350,10 @@ def run(request: str, *, approve: ApprovalFn | None = None,
     # Two kinds of recall, and the order matters. Learned procedures are
     # instructions for doing this class of task and go last, closest to the
     # request; remembered facts are background and go first.
-    known = memory.context_for(request)
+    known = memory.context_for(request, limit=2)
     procedure = learning.context_for(request)
-    system = SYSTEM + _whereabouts() + (f"\n\n{known}" if known else "") \
+    guide = CODE_GUIDE if tools._CODE_REQUEST.search(request) else ""
+    system = SYSTEM + guide + _whereabouts() + (f"\n\n{known}" if known else "") \
                     + (f"\n\n{procedure}" if procedure else "") \
                     + _blocks_for(request)
     # Not every tool, only the ones this request scored against. See
@@ -372,6 +412,10 @@ def run(request: str, *, approve: ApprovalFn | None = None,
         # without this a model that only ever emits prose spins until the wall
         # clock runs out and the user waits five minutes for nothing.
         turns += 1
+        if CANCEL.is_set():
+            outcome.note = "Stopped."
+            outcome.stopped = True
+            break
         if turns > max_turns:
             outcome.note = f"Gave up after {turns} turns without finishing."
             outcome.stopped = True
@@ -385,8 +429,22 @@ def run(request: str, *, approve: ApprovalFn | None = None,
         # Never wait longer than the budget has left: a 240s call started with
         # 30s remaining spends the whole overrun before anyone notices.
         budget = max(20, min(120 if tier != "hard" else 240, int(left)))
-        reply = backends.chat(messages, schemas, tier=tier, timeout=budget)
-        outcome.prompt_tokens += reply.prompt_tokens
+        _compact(messages)
+        # Reasoning on the first turn, where the plan is made; after that each
+        # turn is reading a result and picking the next tool, and thinking
+        # tokens there are paid for and thrown away. config think: true keeps
+        # it on every turn, false turns it off.
+        mode = config.get("think", "first")
+        think = (turns == 1 or bad_turns > 0) if mode == "first" else bool(mode)
+        reply = backends.chat(messages, schemas, tier=tier, timeout=budget, think=think)
+        outcome.prompt_tokens += reply.prompt_tokens + reply.completion_tokens
+        spent = usage.request()["total"]
+        token_budget = int(config.get("token_budget") or 0)
+        if token_budget and spent > token_budget:
+            outcome.note = (f"Stopped at the token budget ({spent} of "
+                            f"{token_budget} tokens for one request).")
+            outcome.stopped = True
+            break
         if not reply:
             outcome.ok = False
             outcome.note = reply.error or "The model did not answer."
@@ -528,8 +586,14 @@ def run(request: str, *, approve: ApprovalFn | None = None,
     outcome.seconds = time.time() - started
 
     if allow_critic and outcome.answer:
-        outcome.verdict = critic.judge(request, outcome)
-        if (not outcome.verdict.passed and outcome.verdict.retry
+        # The model judge only for runs long enough to go wrong quietly; a
+        # two-step lookup gets the free rule checks. And no automatic second
+        # run: a retry re-sent the whole first attempt, and doubling the cost
+        # of a failed answer is the user's call ("try again"), not ours.
+        outcome.verdict = critic.judge(request, outcome,
+                                       use_model=len(outcome.steps) > CRITIC_MIN_STEPS)
+        if (config.get("critic_retry", False) and not outcome.verdict.passed
+                and outcome.verdict.retry
                 and step_no < max_steps and time.time() < deadline):
             progress.say("The answer did not hold up — trying again…")
             # The second attempt gets the first one's steps, not just its
@@ -594,7 +658,7 @@ def _whereabouts() -> str:
     return f"\n\nToday is {time.strftime('%A %d %B %Y')}. {where}"
 
 
-def _blocks_for(request: str, k: int = 8) -> str:
+def _blocks_for(request: str, k: int = 4) -> str:
     """The library blocks a script for this request could use, as signatures.
 
     Composing `list_files` and `file_hash` in five lines is faster and less
@@ -653,6 +717,9 @@ def _maybe_learn(outcome: Outcome) -> None:
     if not (outcome.ok and outcome.answer):
         return
     if outcome.verdict is not None and not outcome.verdict.passed:
+        return
+    # A one- or two-step run has no procedure worth a model call to write.
+    if len(outcome.steps) < 3:
         return
     taught = learning.learn_from(outcome)
     if taught:

@@ -48,6 +48,7 @@ _dead: set[str] = set()          # 404ed for this account; skip until restart
 _lock = threading.Lock()
 _last_error: str | None = None
 _state: dict = {}
+_local = threading.local()
 
 
 # --------------------------------------------------------------------- key
@@ -231,9 +232,18 @@ def chat(messages: list[dict], tools: list[dict] | None = None, *,
         return payload
 
     out, model = _post_chain(chain(tier), build, timeout)
-    _state["usage"] = out.get("usage") or {}
+    # Per thread: the forge runs in the background while the loop works, and
+    # a shared slot handed one call's count to the other.
+    _local.usage = out.get("usage") or {}
+    from vb import usage
+    usage.record(tier, _local.usage)
     choice = (out.get("choices") or [{}])[0]
     return choice.get("message") or {}, model
+
+
+def last_usage() -> dict:
+    """Token usage of the last call made on this thread."""
+    return getattr(_local, "usage", None) or {}
 
 
 # ------------------------------------------------------------------ others

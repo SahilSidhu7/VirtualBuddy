@@ -57,8 +57,20 @@ def embed_one(text: str, input_type: str = "passage") -> list[float] | None:
     return got[0] if got else None
 
 
+_query_cache: dict[str, list[float]] = {}
+
+
 def embed_query(text: str) -> list[float] | None:
-    return embed_one(text, input_type="query")
+    """Cached: one loop start asked for the same request's vector three
+    times (memory recall, tool search, block search)."""
+    if text in _query_cache:
+        return _query_cache[text]
+    vec = embed_one(text, input_type="query")
+    if vec:
+        if len(_query_cache) > 64:
+            _query_cache.clear()
+        _query_cache[text] = vec
+    return vec
 
 
 # ------------------------------------------------------------------ storage
