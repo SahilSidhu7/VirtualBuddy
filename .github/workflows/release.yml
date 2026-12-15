@@ -22,7 +22,7 @@ on:
       version:
         description: "Version to build (no leading v)"
         required: true
-        default: "0.14.0"
+        default: "0.15.0"
 
 permissions:
   contents: write
@@ -59,6 +59,10 @@ jobs:
 
       - name: Check how the decider reads model replies
         run: python tools/decidertest.py
+
+      # The step and time limits ask "keep going?" instead of stopping.
+      - name: Check the loop's step and time limits
+        run: python tools/limittest.py
 
       # The free path: parsing, site searches, step splitting, and that the
       # common requests route with no model call at all.

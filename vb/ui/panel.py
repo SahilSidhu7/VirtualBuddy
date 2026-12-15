@@ -81,6 +81,9 @@ class Panel(tk.Toplevel):
         self._history_at = 0
         self._answer_no = 0
         self._chats_win = None
+        # Whoever wants to know what the panel is doing (the command bar):
+        # called with (kind, text), kind in busy/step/wait/offer/done/fail.
+        self.watch = lambda _kind, _text="": None
 
         self.overrideredirect(True)
         self.attributes("-topmost", True)
@@ -372,6 +375,7 @@ class Panel(tk.Toplevel):
         self._clear_live()
         self._steps = []
         self._started = time.monotonic()
+        self.watch("busy", what)
         self._live(f"{what}\n", "dim")
         self._live("Starting…\n", "step")
         self._live("0s\n", "liveclock")
@@ -394,6 +398,7 @@ class Panel(tk.Toplevel):
         if not self._started:
             return
         self._steps.append(message)
+        self.watch("step", message)
         ranges = self.out.tag_ranges("step")
         if ranges:
             self.out.configure(state="normal")
@@ -413,6 +418,7 @@ class Panel(tk.Toplevel):
         data = getattr(res, "data", None)
         steps = [s.describe(60) for s in getattr(data, "steps", None) or []] \
             or (self._steps if len(self._steps) > 1 else None)
+        self.watch("done" if res.ok else "fail", res.text)
         self._write_answer(res.text, ok=res.ok, detail=res.detail, took=took,
                            steps=steps, tokens=_request_tokens())
         self.out.see("end")
@@ -436,7 +442,10 @@ class Panel(tk.Toplevel):
         """A question with two buttons above the footer. `on_yes` runs off
         the UI thread and returns the line to show when it is done."""
         self._offer = (on_yes, on_no, working)
-        self.save_lbl.configure(text=text, wraplength=self.winfo_width() - 2 * PAD - 140)
+        self.watch("offer", text)
+        # max(): while the panel is hidden its width can read as 1.
+        self.save_lbl.configure(text=text, wraplength=max(
+            200, self.winfo_width() - 2 * PAD - 140))
         self.save_yes.set_text(yes)
         self.save_no.set_text(no)
         self.save_yes.pack(side="right", padx=2, pady=6, before=self.save_no)
@@ -526,6 +535,9 @@ class Panel(tk.Toplevel):
                               if len(turn.matches) > 1 else "Other")
         self.proposal.pack(side="top", fill="x", padx=PAD, pady=(8, 0),
                            before=self.body)
+        self.watch("wait", f"Run {top.skill.name.replace('_', ' ')}"
+                           f"{' (' + args + ')' if args else ''}? "
+                           "Press Enter to run it.")
 
     def _hide_proposal(self):
         self.proposal.pack_forget()
@@ -548,6 +560,8 @@ class Panel(tk.Toplevel):
             self._live(f"What I cannot do: {plan.cannot}\n", "dim")
         if plan.note:
             self._live(f"{plan.note}\n", "dim")
+        self.watch("wait", f"Plan ready: {len(plan.steps)} steps, starting with "
+                           f"{plan.steps[0].describe()}. Press Enter to run them.")
         self.on_state("idle")
 
     def _show_task(self, prompt: str):
@@ -561,6 +575,8 @@ class Panel(tk.Toplevel):
         self._clear_live()
         self._live("No single skill covers this, so I'll work through it in steps. "
                    "I'll ask before anything that cannot be undone.\n", "dim")
+        self.watch("wait", "This needs several steps. Press Enter to start, "
+                           "and I'll ask before anything that cannot be undone.")
         self.on_state("idle")
 
     def _ask_approval(self, tool: str, args: dict, reason: str) -> bool:
@@ -578,6 +594,7 @@ class Panel(tk.Toplevel):
 
         def ask():
             t = self.theme
+            self.watch("wait", f"Waiting for your yes to run {tool}.")
             win = tk.Toplevel(self)
             win.title("VirtualBuddy needs a yes")
             win.configure(bg=t.base)
@@ -588,6 +605,9 @@ class Panel(tk.Toplevel):
                 box["answer"] = answer
                 win.destroy()
                 answered.set()
+                if self._started:
+                    self.watch("busy", "Carrying on…" if answer != "no"
+                               else "Skipping that step…")
 
             win.protocol("WM_DELETE_WINDOW", lambda: done("no"))
             tk.Label(win, text=f"It wants to run {tool}, which {reason}.",
@@ -629,6 +649,66 @@ class Panel(tk.Toplevel):
             sandbox.always_allow(reason)
             self.after(0, self.refresh_footer)
         return answer in ("yes", "always")
+
+    def _ask_continue(self, steps: int, seconds: float) -> bool:
+        """The loop reached its step or time limit: keep going, or stop here?
+
+        Called from the loop's worker thread, like `_ask_approval`. No answer
+        in three minutes is a stop, and the work so far is kept, so typing
+        "continue" later still picks it up.
+        """
+        box: dict = {}
+        answered = threading.Event()
+        minutes = seconds / 60
+        spent = (f"{steps} steps and {minutes:.0f} min" if minutes >= 1
+                 else f"{steps} steps")
+
+        def ask():
+            t = self.theme
+            self.watch("wait", f"Still working after {spent}. "
+                               "Keep going? Answer in the window.")
+            win = tk.Toplevel(self)
+            win.title("Keep going?")
+            win.configure(bg=t.base)
+            win.attributes("-topmost", True)
+            win.resizable(False, False)
+
+            def done(answer):
+                box["answer"] = answer
+                win.destroy()
+                answered.set()
+                self.watch("busy", "Carrying on…" if answer else "Stopping here…")
+
+            win.protocol("WM_DELETE_WINDOW", lambda: done(False))
+            tk.Label(win, text=f"This is taking longer than usual: {spent} so far, "
+                               "and it isn't finished.",
+                     bg=t.base, fg=t.text, font=font(t, 10, "bold"), anchor="w",
+                     justify="left", wraplength=420).pack(fill="x", padx=16, pady=(14, 4))
+            tk.Label(win, text="Keep going for the same again, or stop and keep what "
+                               "is done so far (say \"continue\" later to resume).",
+                     bg=t.base, fg=t.text_dim, font=font(t, 9), anchor="w",
+                     justify="left", wraplength=420).pack(fill="x", padx=16)
+            row = tk.Frame(win, bg=t.base)
+            row.pack(fill="x", padx=16, pady=12)
+            Button(row, "Stop here", lambda: done(False), t, width=90, height=28,
+                   size=9).pack(side="right", padx=(6, 0))
+            Button(row, "Keep going", lambda: done(True), t, primary=True, width=100,
+                   height=28, size=9).pack(side="right")
+            win.bind("<Return>", lambda _e: done(True))
+            win.bind("<Escape>", lambda _e: done(False))
+            win.update_idletasks()
+            from vb import hotkey
+            area = hotkey.work_area() or (0, 0, win.winfo_screenwidth(),
+                                          win.winfo_screenheight())
+            x = area[0] + (area[2] - area[0] - win.winfo_width()) // 2
+            y = area[1] + int((area[3] - area[1]) * 0.3)
+            win.geometry(f"+{max(0, x)}+{max(0, y)}")
+            hotkey.focus(win)
+
+        self.after(0, ask)
+        if not answered.wait(timeout=180):
+            return False
+        return bool(box.get("answer"))
 
     # -- input -------------------------------------------------------------
     def _get_input(self) -> str:
@@ -780,6 +860,7 @@ class Panel(tk.Toplevel):
                 self.after(1600, lambda: self.on_state("idle"))
             else:
                 self._clear_live()
+                self.watch("idle", "")
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -847,7 +928,8 @@ class Panel(tk.Toplevel):
             try:
                 res = self.agent.run_task(
                     turn, approve=self._ask_approval,
-                    on_progress=lambda m: self.after(0, self.step, m))
+                    on_progress=lambda m: self.after(0, self.step, m),
+                    extend=self._ask_continue)
             except Exception as exc:
                 res = _note("That went wrong while I was working on it.",
                             f"{type(exc).__name__}: {exc}")

@@ -38,7 +38,13 @@ python run.py
 ```
 
 The buddy appears in the bottom-right of your screen. Click it to open the
-panel, drag it anywhere, right-click for the menu.
+chat, drag it anywhere, right-click for the menu. **Alt+Shift+Space** opens
+the command bar instead: one line, top-centre of the screen, from any app.
+Type a command and press Enter. A sign beside it shows where things are, a
+spinning ring while it works (with the current step and a clock), a green
+check with the answer's first line when it is done, a red cross if it
+failed, and a ? when it needs your yes (an empty Enter answers it). Esc
+closes the bar; the work carries on and lands in the chat.
 
 `python run.py --cli` gives you the same thing in a terminal, and
 `python run.py --selftest` checks an install without opening a window.
@@ -249,9 +255,11 @@ running builds and tests and reading their output, and running dev servers
 in the background (a command that never exits is moved there automatically).
 
 **Long tasks do not get lost.** A request gets 30 steps and 15 minutes
-(`task_steps`, `task_minutes` in the config). If it still runs out, everything
-done so far is kept, and **Continue** — or just saying "continue" — picks up
-exactly where it stopped.
+(`task_steps`, `task_minutes` in the config). Reaching either limit does not
+end it: it asks **Keep going** or **Stop here**. Keep going gives it the same
+budget again, as many times as you like. Stop here (or no answer in three
+minutes) keeps everything done so far, and **Continue** — or just saying
+"continue" — picks up exactly where it stopped.
 
 **Research for decisions.** "Write a research paper on indie SaaS pricing in
 C:/docs" runs two rounds of searching (the second aimed at what the first left

@@ -554,7 +554,8 @@ class Agent:
         return turn.result
 
     def run_task(self, turn: Turn, approve: Callable[[str, dict, str], bool] | None = None,
-                 on_progress=None) -> Result:
+                 on_progress=None,
+                 extend: Callable[[int, float], bool] | None = None) -> Result:
         """Work the request with the agent loop.
 
         `approve` is asked before anything irreversible: it gets the tool name,
@@ -565,7 +566,7 @@ class Agent:
         with progress.listening(on_progress):
             outcome = loop.run(turn.prompt, approve=approve,
                                history=self.history, resume=turn.resume,
-                               **_budget())
+                               extend=extend, **_budget())
         turn.outcome = outcome
         turn.result = outcome.as_result()
         self.last = turn

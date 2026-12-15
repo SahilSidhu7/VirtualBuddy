@@ -334,11 +334,16 @@ def run(request: str, *, approve: ApprovalFn | None = None,
         only_tools: list[str] | None = None,
         history: list[dict] | None = None,
         resume: dict | None = None,
+        extend: Callable[[int, float], bool] | None = None,
         _record_episode: bool = True) -> Outcome:
     """Work on a request until it is done, refused, or out of budget.
 
     `deadline` is an absolute time, shared with any retry. Giving the second
     attempt a fresh clock is how a five minute budget quietly becomes thirteen.
+
+    `extend(steps, seconds)` is asked when the run reaches its step or time
+    limit. True gives it the same budget again and it carries on in place;
+    False (or no `extend`) stops it, kept so "continue" can resume it later.
     """
     started = time.time()
     CANCEL.clear()
@@ -407,7 +412,22 @@ def run(request: str, *, approve: ApprovalFn | None = None,
     step_no = 0
     turns = 0                 # model calls, including the ones that did nothing
     max_turns = max_steps * 2
-    while step_no < max_steps:
+    extra_steps = max_steps
+    extra_seconds = max(60.0, deadline - started)
+    while True:
+        # The limits are a checkpoint, not a wall: ask before stopping.
+        if step_no >= max_steps or time.time() >= deadline:
+            out_of_steps = step_no >= max_steps
+            if extend and not CANCEL.is_set() and extend(step_no, time.time() - started):
+                max_steps = step_no + extra_steps
+                max_turns = turns + extra_steps * 2
+                deadline = time.time() + extra_seconds
+                progress.say("Carrying on…")
+            else:
+                outcome.note = (f"Stopped after {step_no} steps." if out_of_steps else
+                                f"Ran out of time after {time.time() - started:.0f}s.")
+                outcome.stopped = True
+                break
         # A turn that produces no tool call does not advance step_no, so
         # without this a model that only ever emits prose spins until the wall
         # clock runs out and the user waits five minutes for nothing.
@@ -420,11 +440,7 @@ def run(request: str, *, approve: ApprovalFn | None = None,
             outcome.note = f"Gave up after {turns} turns without finishing."
             outcome.stopped = True
             break
-        left = deadline - time.time()
-        if left <= 0:
-            outcome.note = f"Ran out of time after {time.time() - started:.0f}s."
-            outcome.stopped = True
-            break
+        left = max(1.0, deadline - time.time())
 
         # Never wait longer than the budget has left: a 240s call started with
         # 30s remaining spends the whole overrun before anyone notices.
@@ -572,9 +588,6 @@ def run(request: str, *, approve: ApprovalFn | None = None,
                 retried_critic = True
                 messages.append({"role": "user", "content": nudge})
 
-    else:
-        outcome.note = f"Stopped after {max_steps} steps."
-        outcome.stopped = True
     outcome.messages = messages[1:]           # everything but the system prompt
     outcome.offered = list(offered)
 

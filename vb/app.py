@@ -12,6 +12,7 @@ from vb import config, llm, startup, traces
 from vb.agent import Agent
 from vb.registry import load_all
 from vb.ui import theme as themes
+from vb.ui.bar import CommandBar
 from vb.ui.panel import Panel
 from vb.ui.pet import Pet
 
@@ -39,6 +40,12 @@ class App:
                            on_avatar=self.change_avatar, on_close=self.hide_panel)
         self.panel.withdraw()
         self.visible = False
+        # Click the buddy: the chat. The hotkey: a one-line command bar that
+        # shows whether the command is running, done, failed or needs a yes.
+        self.bar = CommandBar(self.root, self.panel, on_open_chat=self.open_chat,
+                              on_close=self.hide_bar)
+        self.panel.watch = self.bar.show
+        self.bar_visible = False
         self._return_to = 0         # the window the hotkey was pressed over
         # New blocks from a run that worked: put the Save question in the
         # panel. If it is closed, the question waits there for next time.
@@ -103,16 +110,35 @@ class App:
 
     # -- command bar -----------------------------------------------------
     def toggle_bar(self):
-        """The hotkey: show the panel centred and focused over any app, or
-        hide it again and give focus back to where the user was."""
+        """The hotkey: show the command bar centred and focused over any app,
+        or hide it again and give focus back to where the user was."""
         from vb import hotkey
-        if self.visible:
-            self.hide_panel()
+        if self.bar_visible:
+            self.hide_bar()
             return
         self._return_to = hotkey.foreground()
-        self.panel.show_centered()
-        self.panel.refresh_footer()
-        self.visible = True
+        self.bar.show_centered()
+        self.bar_visible = True
+
+    def hide_bar(self):
+        """Esc or the hotkey again. A running command keeps going; the buddy's
+        animation and the chat still show it."""
+        from vb import hotkey
+        self.bar.hide()
+        self.bar_visible = False
+        if self._return_to and not self.visible:
+            hotkey.restore(self._return_to)
+            self._return_to = 0
+
+    def open_chat(self):
+        """From the bar: the full chat beside the buddy, where plans, answers
+        and Save offers can be read and answered."""
+        self.bar.hide()
+        self.bar_visible = False
+        self._return_to = 0
+        if not self.visible:
+            self.toggle_panel()
+        self.panel.lift()
 
     def _say_hotkey_problem(self):
         self.panel.show_at(*self.pet.anchor())
@@ -183,6 +209,7 @@ class App:
         config.set("avatar", key)
         self.pet.set_avatar(key)
         self.panel.restyle(themes.get(key))
+        self.bar.restyle(themes.get(key))
 
     def toggle_startup(self):
         ok, message = startup.toggle()
