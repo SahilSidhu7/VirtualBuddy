@@ -143,8 +143,9 @@ class App:
     def _say_hotkey_problem(self):
         self.panel.show_at(*self.pet.anchor())
         self.visible = True
-        self.panel.show_result(_note("The command bar shortcut is not working.",
-                                     self.hotkey_note))
+        note = _note("The command bar shortcut is not working.", self.hotkey_note)
+        note.ok = False             # a problem, not an answer: a red cross in the bar
+        self.panel.show_result(note)
 
     # -- panel -----------------------------------------------------------
     def toggle_panel(self):
